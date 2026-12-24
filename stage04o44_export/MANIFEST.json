@@ -1,0 +1,67 @@
+{
+  "stage": "STAGE 04O.44B",
+  "title": "Admin Status Normalization Hardening \u2014 Complete Updated Source & Type Export",
+  "sourceWorkspace": "Verda Admin \u2014 Specialty Coffee & Food Management",
+  "exportedAtIso": "2026-12-22T10:17:48.713316Z",
+  "approval": "Option A (cancelled/canceled -> rejected; unknown/missing fails closed to unknown)",
+  "officialOrdersCancellationChanged": false,
+  "stage04O44BaselineTestsPassed": 178,
+  "stage04O44BaselineTestsFailed": 0,
+  "stage04O44TypeCheckPassed": true,
+  "stage04O44LintPassed": true,
+  "stage04O44ProductionBuildPassed": true,
+  "unchangedTransitiveDependenciesSinceStage04O39": [
+    {
+      "path": "src/lib/authoritativePricing.ts",
+      "byteSize": 65491,
+      "sha256": "aa1f4475754cd4da2845be291169dc529632fdb2dc7292b6e3149f8e070fdd3e",
+      "changedSinceStage04O39": false
+    },
+    {
+      "path": "src/lib/productCustomizations.ts",
+      "byteSize": 24299,
+      "sha256": "5ec11d656904cf961cc09b92f5355e7c5687a1eec41527f5cf0b5e5e4307946f",
+      "changedSinceStage04O39": false
+    },
+    {
+      "path": "src/lib/catalogRegistry.ts",
+      "byteSize": 14235,
+      "sha256": "1fa5ebe1b5f764204f4e4a32110d2dd3f48934c9aea5950c374ecf901afbddc4",
+      "changedSinceStage04O39": false
+    },
+    {
+      "path": "src/lib/modifiers.ts",
+      "byteSize": 2176,
+      "sha256": "53075116b43c5959d47cf953e39a9af149b0809b137d7d46071dec27b028b2f1",
+      "changedSinceStage04O39": false
+    }
+  ],
+  "files": [
+    {
+      "originalRelativePath": "src/lib/orderRequests.ts",
+      "exportedPath": "stage04o44_export/src/lib/orderRequests.ts",
+      "previousSha256": "babd50348ceb4782f884ed18bb1920762e429355f6a8e11c2c09d9b672976ff6",
+      "byteSize": 74771,
+      "sha256": "1eb15fa6651f0c4a34c4c13d32499eeacc0116fbe0a76746a367d5b39c681e1a",
+      "exportedByteSize": 74771,
+      "exportedSha256": "1eb15fa6651f0c4a34c4c13d32499eeacc0116fbe0a76746a367d5b39c681e1a",
+      "relativeImports": [
+        "../types",
+        "./authoritativePricing",
+        "./productCustomizations"
+      ],
+      "byteIdenticalVerified": true
+    },
+    {
+      "originalRelativePath": "src/types/index.ts",
+      "exportedPath": "stage04o44_export/src/types/index.ts",
+      "previousSha256": "813f310a14052865940e8ab97e578275b5ac61622a07aeac9a2dad23bb4e372e",
+      "byteSize": 13430,
+      "sha256": "9a8896c4c0e3fd99f56e9866777a9179386abb031da85f47b1fa331d890799e3",
+      "exportedByteSize": 13430,
+      "exportedSha256": "9a8896c4c0e3fd99f56e9866777a9179386abb031da85f47b1fa331d890799e3",
+      "relativeImports": [],
+      "byteIdenticalVerified": true
+    }
+  ]
+}

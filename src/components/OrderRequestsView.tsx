@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownUp,
@@ -24,6 +24,7 @@ import {
   OrderWorkflowError,
   approveAndPromoteOrderRequest,
   createFirestoreOrderRequestStore,
+  deriveOrderRequestWorkflowControls,
   getDeterministicOrderId,
   getOfficialOrderNumber,
   rejectOrderRequest,
@@ -66,6 +67,7 @@ const REQUEST_STATUS_STYLES: Record<OrderRequestStatus, string> = {
   verified: 'bg-[#E8EFEA] border-[#4A6B56] text-[#223629]',
   rejected: 'bg-[#FEF2F2] border-[#FCA5A5] text-[#991B1B]',
   order_created: 'bg-[#DCFCE7] border-[#4ADE80] text-[#166534]',
+  unknown: 'bg-[#F3F4F6] border-[#9CA3AF] text-[#374151]',
 };
 
 function getTimestampMillis(ts: OrderRequest['createdAt']): number {
@@ -101,7 +103,9 @@ export function OrderRequestsView({
   const [approvalNote, setApprovalNote] = useState('');
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
+  const [rejectValidationError, setRejectValidationError] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<OrderRequestAuditEntry[]>([]);
+  const actionLockRef = useRef(false);
 
   const statusText = (status: OrderRequestStatus): string => {
     switch (status) {
@@ -115,6 +119,8 @@ export function OrderRequestsView({
         return t.filterRejected;
       case 'order_created':
         return t.filterOrderCreated;
+      case 'unknown':
+        return lang === 'ar' ? 'حالة غير معروفة' : 'Unknown Status';
     }
   };
 
@@ -184,6 +190,7 @@ export function OrderRequestsView({
       verified: 0,
       rejected: 0,
       order_created: 0,
+      unknown: 0,
     };
     for (const req of requests) {
       counts[req.status] = (counts[req.status] || 0) + 1;
@@ -223,7 +230,7 @@ export function OrderRequestsView({
   }, [filteredRequests, selectedId]);
 
   const selectedRequest = useMemo(
-    () => filteredRequests.find((r) => r.id === selectedId) || null,
+    () => filteredRequests.find((r) => r.id === selectedId) || filteredRequests[0] || null,
     [filteredRequests, selectedId]
   );
 
@@ -280,8 +287,47 @@ export function OrderRequestsView({
 
   const runStore = () => createFirestoreOrderRequestStore(db, categories);
 
+  const verificationOk = Boolean(liveVerification?.ok);
+
+  const workflowControls = useMemo(
+    () =>
+      deriveOrderRequestWorkflowControls({
+        request: selectedRequest,
+        loading,
+        actionInFlight,
+        verificationOk,
+      }),
+    [selectedRequest, loading, actionInFlight, verificationOk]
+  );
+
+  const canActOnSelected = !workflowControls.isTerminal;
+
+  // Reset confirmation modal state whenever switching requests or losing approval eligibility
+  useEffect(() => {
+    setApproveModalOpen(false);
+    setApprovalNote('');
+    setRejectModalOpen(false);
+    setRejectionReason('');
+    setRejectValidationError(null);
+  }, [selectedRequest?.id]);
+
+  useEffect(() => {
+    if (approveModalOpen && !workflowControls.canApprove && actionInFlight !== 'approve') {
+      setApproveModalOpen(false);
+    }
+  }, [approveModalOpen, workflowControls.canApprove, actionInFlight]);
+
   const handleStartReview = async () => {
-    if (!selectedRequest || actionInFlight) return;
+    if (
+      !selectedRequest ||
+      loading ||
+      actionInFlight ||
+      actionLockRef.current ||
+      selectedRequest.status !== 'pending_review'
+    ) {
+      return;
+    }
+    actionLockRef.current = true;
     setActionError(null);
     setActionSuccess(null);
     setActionInFlight('start_review');
@@ -303,12 +349,23 @@ export function OrderRequestsView({
           : 'Failed to start review.'
       );
     } finally {
+      actionLockRef.current = false;
       setActionInFlight(null);
     }
   };
 
   const handleVerifyRequest = async () => {
-    if (!selectedRequest || actionInFlight) return;
+    if (
+      !selectedRequest ||
+      loading ||
+      actionInFlight ||
+      actionLockRef.current ||
+      selectedRequest.status !== 'reviewing' ||
+      !verificationOk
+    ) {
+      return;
+    }
+    actionLockRef.current = true;
     setActionError(null);
     setActionSuccess(null);
     setActionInFlight('verify');
@@ -317,6 +374,7 @@ export function OrderRequestsView({
         store: runStore(),
         requestId: selectedRequest.id,
         actor: adminActor,
+        requireReviewingStatus: true,
       });
       setActionSuccess(
         lang === 'ar'
@@ -330,12 +388,25 @@ export function OrderRequestsView({
           : 'Verification failed.'
       );
     } finally {
+      actionLockRef.current = false;
       setActionInFlight(null);
     }
   };
 
   const handleApproveAndCreateOrder = async () => {
-    if (!selectedRequest || actionInFlight) return;
+    if (
+      !selectedRequest ||
+      loading ||
+      actionInFlight ||
+      actionLockRef.current ||
+      selectedRequest.status !== 'verified' ||
+      !verificationOk ||
+      !liveVerification?.ok
+    ) {
+      setApproveModalOpen(false);
+      return;
+    }
+    actionLockRef.current = true;
     setActionError(null);
     setActionSuccess(null);
     setActionInFlight('approve');
@@ -345,6 +416,8 @@ export function OrderRequestsView({
         requestId: selectedRequest.id,
         actor: adminActor,
         note: approvalNote.trim() || undefined,
+        requireVerifiedStatus: true,
+        expectedVerifiedTotalSar: liveVerification.breakdown.totalSar,
       });
       setApproveModalOpen(false);
       setApprovalNote('');
@@ -365,21 +438,37 @@ export function OrderRequestsView({
           : 'Failed to approve and promote order.'
       );
     } finally {
+      actionLockRef.current = false;
       setActionInFlight(null);
     }
   };
 
   const handleRejectRequest = async () => {
-    if (!selectedRequest || actionInFlight) return;
-    const trimmed = rejectionReason.trim();
-    if (!trimmed) {
-      setActionError(
-        lang === 'ar'
-          ? 'يرجى كتابة سبب الرفض قبل المتابعة.'
-          : 'A rejection reason is required.'
-      );
+    if (
+      !selectedRequest ||
+      loading ||
+      actionInFlight ||
+      actionLockRef.current ||
+      (selectedRequest.status !== 'pending_review' &&
+        selectedRequest.status !== 'reviewing' &&
+        selectedRequest.status !== 'verified')
+    ) {
+      setRejectModalOpen(false);
       return;
     }
+    const trimmed = rejectionReason.trim();
+    const minLen = VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength;
+    if (trimmed.length < minLen) {
+      const msg =
+        lang === 'ar'
+          ? `يجب أن يكون سبب الرفض ${minLen} أحرف على الأقل قبل المتابعة.`
+          : `Rejection reason must be at least ${minLen} characters.`;
+      setRejectValidationError(msg);
+      setActionError(msg);
+      return;
+    }
+    actionLockRef.current = true;
+    setRejectValidationError(null);
     setActionError(null);
     setActionSuccess(null);
     setActionInFlight('reject');
@@ -403,16 +492,10 @@ export function OrderRequestsView({
           : 'Failed to reject order request.'
       );
     } finally {
+      actionLockRef.current = false;
       setActionInFlight(null);
     }
   };
-
-  const canActOnSelected =
-    selectedRequest !== null &&
-    selectedRequest.status !== 'rejected' &&
-    selectedRequest.status !== 'order_created';
-
-  const verificationOk = Boolean(liveVerification?.ok);
 
   return (
     <div className="space-y-5">
@@ -422,7 +505,11 @@ export function OrderRequestsView({
       <div className="flex flex-col gap-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-center gap-1 p-1 bg-white border border-[#E1E5E0] rounded-xl overflow-x-auto">
-            {(['All', ...ORDER_REQUEST_STATUSES] as const).map((tab) => {
+            {([
+              'All',
+              ...ORDER_REQUEST_STATUSES,
+              ...(countsByStatus.unknown > 0 ? (['unknown'] as const) : []),
+            ] as const).map((tab) => {
               const active = statusFilter === tab;
               const label = tab === 'All' ? t.all : statusText(tab);
               return (
@@ -531,7 +618,13 @@ export function OrderRequestsView({
             {filteredRequests.map((req) => {
               const isSelected = selectedRequest?.id === req.id;
               const totalUnits = req.items.reduce(
-                (acc, item) => acc + (Number.isFinite(item.quantity) ? item.quantity : 0),
+                (acc, item) =>
+                  acc +
+                  (typeof item.quantity === 'number' &&
+                  Number.isSafeInteger(item.quantity) &&
+                  item.quantity >= 1
+                    ? item.quantity
+                    : 0),
                 0
               );
               return (
@@ -579,7 +672,9 @@ export function OrderRequestsView({
                     {req.items.slice(0, 3).map((item, idx) => (
                       <span key={`${req.id}-preview-${idx}`} className="tabular-nums">
                         <span className="font-mono font-semibold text-[#2C4435]">
-                          {item.quantity}×
+                          {typeof item.quantity === 'number' && Number.isFinite(item.quantity)
+                            ? item.quantity
+                            : '?'}×
                         </span>{' '}
                         {localizedItemName({
                           id: item.itemId || item.productId || '',
@@ -758,6 +853,30 @@ export function OrderRequestsView({
                     </div>
                   )}
 
+                  {selectedRequest.status === 'unknown' && (
+                    <div
+                      data-status-banner="unknown"
+                      className="p-4 rounded-xl bg-[#F3F4F6] border border-[#9CA3AF] space-y-1.5"
+                    >
+                      <p className="text-xs font-semibold text-[#1F2937] flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>
+                          {lang === 'ar'
+                            ? 'حالة طلب غير معروفة أو غير مدعومة — جميع الإجراءات معطلة'
+                            : 'Unknown or unsupported request status — all actions disabled'}
+                        </span>
+                      </p>
+                      <p className="text-xs text-[#374151]">
+                        {lang === 'ar'
+                          ? 'لم يتم تعديل السجل في قاعدة البيانات تلقائياً. يرجى مراجعة البيانات الخام قبل أي إجراء يدوي.'
+                          : 'The stored Firestore document was not modified automatically. Inspect the raw status value before taking any manual action.'}
+                      </p>
+                      <p className="text-[11px] font-mono text-[#4B5563]" dir="ltr">
+                        rawStatus: {selectedRequest.rawStatus || '(missing)'}
+                      </p>
+                    </div>
+                  )}
+
                   {/* Blocking Issues & Mismatch Warnings */}
                   {liveVerification && liveVerification.blockingIssues.length > 0 && (
                     <div className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] space-y-1.5">
@@ -830,6 +949,11 @@ export function OrderRequestsView({
                               </span>
                             </div>
 
+                            {vItem.selectedSizeId && (
+                              <p className="text-[11px] font-mono text-[#4A584F]" dir="ltr">
+                                {lang === 'ar' ? 'الحجم المحدد' : 'Size'}: {vItem.selectedSizeId}
+                              </p>
+                            )}
                             {vItem.note && (
                               <p className="text-xs text-[#4A584F]">{vItem.note}</p>
                             )}
@@ -880,7 +1004,10 @@ export function OrderRequestsView({
                             >
                               <div className="space-y-0.5">
                                 <p className="text-sm font-semibold text-[#991B1B]">
-                                  {missingItem.quantity}×{' '}
+                                  {typeof missingItem.quantity === 'number' &&
+                                  Number.isSafeInteger(missingItem.quantity)
+                                    ? missingItem.quantity
+                                    : String(missingItem.quantity ?? '?')}×{' '}
                                   {missingItem.name || missingItem.itemId || missingItem.productId}
                                 </p>
                                 <p className="text-[11px] text-[#991B1B]">
@@ -948,55 +1075,95 @@ export function OrderRequestsView({
                   })()}
 
                   {/* Admin Action Controls */}
-                  {canActOnSelected && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      {selectedRequest.status === 'pending_review' && (
+                  {canActOnSelected && selectedRequest && (
+                    <div className="space-y-2 pt-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {selectedRequest.status === 'pending_review' && (
+                          <button
+                            type="button"
+                            data-workflow-action="start-review"
+                            disabled={!workflowControls.canStartReview}
+                            onClick={handleStartReview}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CBD4CD] bg-white hover:bg-[#F5F6F4] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[#162019] cursor-pointer"
+                          >
+                            <FileSearch className="w-3.5 h-3.5 text-[#2C4435]" />
+                            <span>{t.startReviewBtn}</span>
+                          </button>
+                        )}
+
+                        {(selectedRequest.status === 'pending_review' ||
+                          selectedRequest.status === 'reviewing') && (
+                          <button
+                            type="button"
+                            data-workflow-action="verify"
+                            disabled={!workflowControls.canVerify}
+                            onClick={handleVerifyRequest}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#2C4435] bg-[#E8EFEA] hover:bg-[#D7E4DC] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[#223629] cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            <span>{t.markVerifiedBtn}</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          disabled={Boolean(actionInFlight)}
-                          onClick={handleStartReview}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#CBD4CD] bg-white hover:bg-[#F5F6F4] disabled:opacity-50 text-xs font-medium text-[#162019] cursor-pointer"
+                          data-workflow-action="approve"
+                          disabled={!workflowControls.canApprove}
+                          onClick={() => {
+                            if (workflowControls.canApprove) {
+                              setApproveModalOpen(true);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2C4435] hover:bg-[#223629] disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-medium cursor-pointer"
                         >
-                          <FileSearch className="w-3.5 h-3.5 text-[#2C4435]" />
-                          <span>{t.startReviewBtn}</span>
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{t.approveCreateOrderBtn}</span>
                         </button>
-                      )}
 
-                      {(selectedRequest.status === 'pending_review' ||
-                        selectedRequest.status === 'reviewing') && (
                         <button
                           type="button"
-                          disabled={Boolean(actionInFlight) || !verificationOk}
-                          onClick={handleVerifyRequest}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#2C4435] bg-[#E8EFEA] hover:bg-[#D7E4DC] disabled:opacity-50 text-xs font-medium text-[#223629] cursor-pointer"
+                          data-workflow-action="reject"
+                          disabled={!workflowControls.canReject}
+                          onClick={() => {
+                            if (!workflowControls.canReject) return;
+                            setRejectionReason('');
+                            setRejectValidationError(null);
+                            setRejectModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[#991B1B] cursor-pointer"
                         >
-                          <ClipboardCheck className="w-3.5 h-3.5" />
-                          <span>{t.markVerifiedBtn}</span>
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>{t.rejectRequestBtn}</span>
                         </button>
+                      </div>
+
+                      {!workflowControls.canApprove && (
+                        <p className="text-[11px] text-[#6B786F]">
+                          {selectedRequest.status === 'pending_review'
+                            ? lang === 'ar'
+                              ? 'الخطوة 1 من 3: ابدأ المراجعة أولاً، ثم تحقق من الأسعار قبل الاعتماد.'
+                              : 'Step 1 of 3: Start Review first, then run Verify Request before approving.'
+                            : selectedRequest.status === 'reviewing'
+                            ? !verificationOk
+                              ? lang === 'ar'
+                                ? 'التحقق معطل لوجود مشاكل تمنع الاعتماد في التوفر أو الخيارات.'
+                                : 'Resolve blocking availability or customization issues before verifying and approving.'
+                              : lang === 'ar'
+                              ? 'الخطوة 2 من 3: يجب التحقق من الطلب أولاً لتفعيل زر الاعتماد.'
+                              : 'Step 2 of 3: Verify Request must succeed before Approve & Create Order is enabled.'
+                            : selectedRequest.status !== 'verified'
+                            ? lang === 'ar'
+                              ? 'لا يمكن تنفيذ إجراءات على طلب بحالة غير مدعومة.'
+                              : 'Actions are disabled for unsupported request statuses.'
+                            : !verificationOk
+                            ? lang === 'ar'
+                              ? 'الاعتماد معطل لوجود مشاكل حالية في التوفر أو الخيارات.'
+                              : 'Approval disabled until blocking availability or customization issues are resolved.'
+                            : lang === 'ar'
+                            ? 'جاري تنفيذ العملية...'
+                            : 'Workflow action in progress...'}
+                        </p>
                       )}
-
-                      <button
-                        type="button"
-                        disabled={Boolean(actionInFlight) || !verificationOk}
-                        onClick={() => setApproveModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2C4435] hover:bg-[#223629] disabled:opacity-50 text-white text-xs font-medium cursor-pointer"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>{t.approveCreateOrderBtn}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={Boolean(actionInFlight)}
-                        onClick={() => {
-                          setRejectionReason('');
-                          setRejectModalOpen(true);
-                        }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#FECACA] bg-white hover:bg-[#FEF2F2] disabled:opacity-50 text-xs font-medium text-[#991B1B] cursor-pointer"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        <span>{t.rejectRequestBtn}</span>
-                      </button>
                     </div>
                   )}
 
@@ -1045,7 +1212,10 @@ export function OrderRequestsView({
       )}
 
       {/* Confirm Approve & Promote Modal */}
-      {approveModalOpen && selectedRequest && liveVerification && (
+      {approveModalOpen &&
+        selectedRequest &&
+        liveVerification &&
+        (workflowControls.canApprove || actionInFlight === 'approve') && (
         <div
           role="dialog"
           aria-modal="true"
@@ -1059,8 +1229,9 @@ export function OrderRequestsView({
               </h3>
               <button
                 type="button"
+                disabled={actionInFlight === 'approve'}
                 onClick={() => setApproveModalOpen(false)}
-                className="p-1 rounded-lg text-[#6B786F] hover:bg-[#F5F6F4] cursor-pointer"
+                className="p-1 rounded-lg text-[#6B786F] hover:bg-[#F5F6F4] disabled:opacity-50 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1114,13 +1285,14 @@ export function OrderRequestsView({
                 type="button"
                 disabled={actionInFlight === 'approve'}
                 onClick={() => setApproveModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-[#E1E5E0] text-xs font-medium text-[#4A584F] hover:bg-[#F5F6F4] cursor-pointer"
+                className="px-4 py-2 rounded-xl border border-[#E1E5E0] text-xs font-medium text-[#4A584F] hover:bg-[#F5F6F4] disabled:opacity-50 cursor-pointer"
               >
                 {t.cancel}
               </button>
               <button
                 type="button"
-                disabled={actionInFlight === 'approve'}
+                data-workflow-action="confirm-approve"
+                disabled={!workflowControls.canApprove || actionInFlight === 'approve'}
                 onClick={handleApproveAndCreateOrder}
                 className="px-4 py-2 rounded-xl bg-[#2C4435] hover:bg-[#223629] disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
               >
@@ -1162,26 +1334,52 @@ export function OrderRequestsView({
               <textarea
                 rows={3}
                 required
+                minLength={VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength}
                 maxLength={VALIDATION_LIMITS.orderRequest.rejectionReasonMaxLength}
                 value={rejectionReason}
-                onChange={(e) => setRejectionReason(e.target.value)}
+                onChange={(e) => {
+                  setRejectionReason(e.target.value);
+                  if (rejectValidationError) {
+                    setRejectValidationError(null);
+                  }
+                }}
                 placeholder={t.rejectionReasonPlaceholder}
                 className="w-full px-3 py-2 rounded-xl border border-[#CBD4CD] text-xs text-[#162019] focus:outline-none focus:border-[#991B1B]"
               />
+              {(rejectValidationError ||
+                (rejectionReason.trim().length > 0 &&
+                  rejectionReason.trim().length <
+                    VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength)) && (
+                <p className="mt-1.5 text-[11px] text-[#991B1B]" role="alert">
+                  {rejectValidationError ||
+                    (lang === 'ar'
+                      ? `يرجى كتابة ${VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength} أحرف على الأقل (${rejectionReason.trim().length}/${VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength}).`
+                      : `Enter at least ${VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength} characters (${rejectionReason.trim().length}/${VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength}).`)}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
                 disabled={actionInFlight === 'reject'}
-                onClick={() => setRejectModalOpen(false)}
-                className="px-4 py-2 rounded-xl border border-[#E1E5E0] text-xs font-medium text-[#4A584F] hover:bg-[#F5F6F4] cursor-pointer"
+                onClick={() => {
+                  setRejectValidationError(null);
+                  setRejectModalOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl border border-[#E1E5E0] text-xs font-medium text-[#4A584F] hover:bg-[#F5F6F4] disabled:opacity-50 cursor-pointer"
               >
                 {t.cancel}
               </button>
               <button
                 type="button"
-                disabled={actionInFlight === 'reject' || !rejectionReason.trim()}
+                data-workflow-action="confirm-reject"
+                disabled={
+                  !workflowControls.canReject ||
+                  actionInFlight === 'reject' ||
+                  rejectionReason.trim().length <
+                    VALIDATION_LIMITS.orderRequest.rejectionReasonMinLength
+                }
                 onClick={handleRejectRequest}
                 className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
               >

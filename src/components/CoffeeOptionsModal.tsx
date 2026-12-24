@@ -84,8 +84,8 @@ export function CoffeeOptionsModal({
         setNeedsRulesPublish(true);
         setError(
           lang === 'ar'
-            ? 'تعذر الحفظ لأن قواعد Firestore في مشروع palm-metric-app لم يتم تحديثها بعد. انسخ القواعد أدناه وانشرها في Firebase Console ثم أعد المحاولة.'
-            : 'Save blocked by current Firestore rules in palm-metric-app. Copy and publish the updated rules below in Firebase Console, then try again.'
+            ? 'تعذر الحفظ بسبب قواعد أمان Firestore الحالية في مشروع palm-metric-app. يلزم مراجعة القواعد ونشرها عبر مسار النشر المعتمد.'
+            : 'Save blocked by active Firestore security rules in palm-metric-app. Rules updates must be deployed through the verified repository workflow.'
         );
       } else {
         setError(

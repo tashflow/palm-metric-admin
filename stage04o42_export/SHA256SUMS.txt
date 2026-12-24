@@ -1,0 +1,2 @@
+b43c958c771bfa3f31f096ad47259670b15e8b5737dbfd6f5a789f269e3ed426  firestore.spark.rules
+a5cddfc7eb911b41f649eb4fd4cf2cdd1bdc3161baef1c8dc8cdb4f38f2c5fbb  firebase-blueprint.json

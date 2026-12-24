@@ -17,7 +17,7 @@ import {
   getMilkExtraPrice,
   resolveItemModifiers,
 } from '../lib/modifiers';
-import { createCustomerOrderRequest } from '../lib/orderRequests';
+import { OrderWorkflowError, createCustomerOrderRequest } from '../lib/orderRequests';
 import {
   calculateCustomizationExtraPrice,
   getInitialSelectionsForCustomization,
@@ -86,6 +86,13 @@ function defaultMilkForItem(item: MenuItem): MilkOption {
   return 'regular';
 }
 
+function generateCheckoutIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function CustomerStorefrontPreview({
   billboards,
   menuItems,
@@ -145,6 +152,13 @@ export function CustomerStorefrontPreview({
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastPlacedRequestRef, setLastPlacedRequestRef] = useState<string | null>(null);
+  const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>(() =>
+    generateCheckoutIdempotencyKey()
+  );
+
+  useEffect(() => {
+    setCheckoutIdempotencyKey(generateCheckoutIdempotencyKey());
+  }, [cart, customerName, customerContact, notes]);
 
   useEffect(() => {
     if (activeBillboards.length <= 1) return;
@@ -256,20 +270,54 @@ export function CustomerStorefrontPreview({
         setError(firstErr ? (lang === 'ar' ? firstErr.ar : firstErr.en) : null);
         return;
       }
-      setError(null);
       const resolvedCustom = resolveSelectedCustomizationOptions(customCfg, selectedMap);
-      const extraPrice = calculateCustomizationExtraPrice(customCfg, selectedMap);
-      const unitPrice = Number((item.price + extraPrice).toFixed(2));
+      if (resolvedCustom.length > VALIDATION_LIMITS.orderRequest.maxSelectedCustomizationsPerItem) {
+        setError(
+          lang === 'ar'
+            ? `الحد الأقصى للتخصيصات هو ${VALIDATION_LIMITS.orderRequest.maxSelectedCustomizationsPerItem} لكل صنف.`
+            : `Maximum of ${VALIDATION_LIMITS.orderRequest.maxSelectedCustomizationsPerItem} customizations per item.`
+        );
+        return;
+      }
       const trimmedInstr = customCfg.allowSpecialInstructions
         ? (itemInstructions[item.id] || '').trim()
         : '';
+      if (trimmedInstr.length > VALIDATION_LIMITS.productCustomization.specialInstructionsMaxLength) {
+        setError(
+          lang === 'ar'
+            ? `الملاحظات الخاصة يجب ألا تتجاوز ${VALIDATION_LIMITS.productCustomization.specialInstructionsMaxLength} حرفاً.`
+            : `Special instructions must be at most ${VALIDATION_LIMITS.productCustomization.specialInstructionsMaxLength} characters.`
+        );
+        return;
+      }
       const optionSignature = resolvedCustom
         .map((s) => `${s.groupId}:${s.optionId}`)
         .join('|');
       const key = `${item.id}::custom::${optionSignature}::${trimmedInstr}`;
+      const existing = cart[key];
+      if (!existing && Object.keys(cart).length >= VALIDATION_LIMITS.orderRequest.maxItems) {
+        setError(
+          lang === 'ar'
+            ? `الحد الأقصى للطلب هو ${VALIDATION_LIMITS.orderRequest.maxItems} أصناف.`
+            : `Maximum of ${VALIDATION_LIMITS.orderRequest.maxItems} line items per order request.`
+        );
+        return;
+      }
+      if (existing && existing.quantity >= VALIDATION_LIMITS.orderRequest.maxQuantityPerItem) {
+        setError(
+          lang === 'ar'
+            ? `الحد الأقصى للكمية هو ${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem} لكل صنف.`
+            : `Maximum quantity is ${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem} units per item.`
+        );
+        return;
+      }
+
+      setError(null);
+      const extraPrice = calculateCustomizationExtraPrice(customCfg, selectedMap);
+      const unitPrice = Number((item.price + extraPrice).toFixed(2));
 
       setCart((prev) => {
-        const existing = prev[key];
+        const cur = prev[key];
         return {
           ...prev,
           [key]: {
@@ -279,7 +327,7 @@ export function CustomerStorefrontPreview({
             ...(item.nameAr ? { nameAr: item.nameAr } : {}),
             basePrice: item.price,
             price: unitPrice,
-            quantity: (existing?.quantity || 0) + 1,
+            quantity: (cur?.quantity || 0) + 1,
             ...(resolvedCustom.length > 0 ? { selectedCustomizations: resolvedCustom } : {}),
             ...(trimmedInstr ? { specialInstructions: trimmedInstr } : {}),
           },
@@ -297,9 +345,27 @@ export function CustomerStorefrontPreview({
       : 0;
     const unitPrice = Number((item.price + milkExtraPrice).toFixed(2));
     const key = buildCartLineKey(item.id, temperature, milkOption);
+    const existing = cart[key];
+    if (!existing && Object.keys(cart).length >= VALIDATION_LIMITS.orderRequest.maxItems) {
+      setError(
+        lang === 'ar'
+          ? `الحد الأقصى للطلب هو ${VALIDATION_LIMITS.orderRequest.maxItems} أصناف.`
+          : `Maximum of ${VALIDATION_LIMITS.orderRequest.maxItems} line items per order request.`
+      );
+      return;
+    }
+    if (existing && existing.quantity >= VALIDATION_LIMITS.orderRequest.maxQuantityPerItem) {
+      setError(
+        lang === 'ar'
+          ? `الحد الأقصى للكمية هو ${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem} لكل صنف.`
+          : `Maximum quantity is ${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem} units per item.`
+      );
+      return;
+    }
 
+    setError(null);
     setCart((prev) => {
-      const existing = prev[key];
+      const cur = prev[key];
       return {
         ...prev,
         [key]: {
@@ -309,7 +375,7 @@ export function CustomerStorefrontPreview({
           ...(item.nameAr ? { nameAr: item.nameAr } : {}),
           basePrice: item.price,
           price: unitPrice,
-          quantity: (existing?.quantity || 0) + 1,
+          quantity: (cur?.quantity || 0) + 1,
           ...(milkOption ? { milkOption } : {}),
           ...(milkExtraPrice > 0 ? { milkExtraPrice } : {}),
           ...(temperature ? { temperature } : {}),
@@ -319,6 +385,18 @@ export function CustomerStorefrontPreview({
   };
 
   const updateCartEntryQty = (key: string, delta: number) => {
+    const current = cart[key];
+    if (!current) return;
+    const targetQty = current.quantity + delta;
+    if (targetQty > VALIDATION_LIMITS.orderRequest.maxQuantityPerItem) {
+      setError(
+        lang === 'ar'
+          ? `الحد الأقصى للكمية هو ${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem} لكل صنف.`
+          : `Maximum quantity is ${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem} units per item.`
+      );
+      return;
+    }
+    setError(null);
     setCart((prev) => {
       const existing = prev[key];
       if (!existing) return prev;
@@ -327,6 +405,9 @@ export function CustomerStorefrontPreview({
         const copy = { ...prev };
         delete copy[key];
         return copy;
+      }
+      if (nextQty > VALIDATION_LIMITS.orderRequest.maxQuantityPerItem) {
+        return prev;
       }
       return {
         ...prev,
@@ -388,24 +469,65 @@ export function CustomerStorefrontPreview({
       return;
     }
 
-    const requestItems: OrderRequestItemInput[] = cartEntries
-      .slice(0, VALIDATION_LIMITS.orderRequest.maxItems)
-      .map((entry) => ({
-        itemId: entry.itemId,
-        name: entry.name,
-        ...(entry.nameAr ? { nameAr: entry.nameAr } : {}),
-        quantity: entry.quantity,
-        submittedUnitPrice: entry.price,
-        submittedLineTotal: Number((entry.price * entry.quantity).toFixed(2)),
-        ...(entry.milkOption ? { milkOption: entry.milkOption } : {}),
-        ...(entry.temperature ? { temperature: entry.temperature } : {}),
-        ...(entry.selectedCustomizations && entry.selectedCustomizations.length > 0
-          ? { selectedCustomizations: entry.selectedCustomizations }
-          : {}),
-        ...(entry.specialInstructions
-          ? { specialInstructions: entry.specialInstructions }
-          : {}),
-      }));
+    if (cartEntries.length > VALIDATION_LIMITS.orderRequest.maxItems) {
+      setError(
+        lang === 'ar'
+          ? `الحد الأقصى للطلب هو ${VALIDATION_LIMITS.orderRequest.maxItems} أصناف.`
+          : `Maximum of ${VALIDATION_LIMITS.orderRequest.maxItems} line items per order request.`
+      );
+      return;
+    }
+    if (notesTrimmed.length > VALIDATION_LIMITS.orderRequest.notesMaxLength) {
+      setError(
+        lang === 'ar'
+          ? `ملاحظات الطلب يجب ألا تتجاوز ${VALIDATION_LIMITS.orderRequest.notesMaxLength} حرفاً.`
+          : `Order notes must be at most ${VALIDATION_LIMITS.orderRequest.notesMaxLength} characters.`
+      );
+      return;
+    }
+    for (const entry of cartEntries) {
+      if (
+        !Number.isSafeInteger(entry.quantity) ||
+        entry.quantity < 1 ||
+        entry.quantity > VALIDATION_LIMITS.orderRequest.maxQuantityPerItem
+      ) {
+        setError(
+          lang === 'ar'
+            ? `كمية غير صالحة للصنف "${entry.name}".`
+            : `Invalid quantity for "${entry.name}". Must be 1–${VALIDATION_LIMITS.orderRequest.maxQuantityPerItem}.`
+        );
+        return;
+      }
+      if (
+        entry.specialInstructions &&
+        entry.specialInstructions.length >
+          VALIDATION_LIMITS.productCustomization.specialInstructionsMaxLength
+      ) {
+        setError(
+          lang === 'ar'
+            ? `الملاحظات الخاصة للصنف "${entry.name}" تتجاوز الحد المسموح.`
+            : `Special instructions for "${entry.name}" exceed ${VALIDATION_LIMITS.productCustomization.specialInstructionsMaxLength} characters.`
+        );
+        return;
+      }
+    }
+
+    const requestItems: OrderRequestItemInput[] = cartEntries.map((entry) => ({
+      itemId: entry.itemId,
+      name: entry.name,
+      ...(entry.nameAr ? { nameAr: entry.nameAr } : {}),
+      quantity: entry.quantity,
+      submittedUnitPrice: entry.price,
+      submittedLineTotal: Number((entry.price * entry.quantity).toFixed(2)),
+      ...(entry.milkOption ? { milkOption: entry.milkOption } : {}),
+      ...(entry.temperature ? { temperature: entry.temperature } : {}),
+      ...(entry.selectedCustomizations && entry.selectedCustomizations.length > 0
+        ? { selectedCustomizations: entry.selectedCustomizations }
+        : {}),
+      ...(entry.specialInstructions
+        ? { specialInstructions: entry.specialInstructions }
+        : {}),
+    }));
 
     setPlacing(true);
     try {
@@ -418,6 +540,7 @@ export function CustomerStorefrontPreview({
         clientEstimatedTotal: Number(totalBill.toFixed(2)),
         lang,
         sourceApp: 'palm-metric-customer-preview',
+        idempotencyKey: checkoutIdempotencyKey,
       });
 
       setLastPlacedRequestRef(created.requestReference);
@@ -425,7 +548,21 @@ export function CustomerStorefrontPreview({
       setCustomerName('');
       setCustomerContact('');
       setNotes('');
+      setCheckoutIdempotencyKey(generateCheckoutIdempotencyKey());
+      onOrderRequestPlaced?.();
     } catch (err) {
+      if (
+        err instanceof OrderWorkflowError &&
+        (err.code === 'IDEMPOTENCY_PAYLOAD_MISMATCH' || err.code === 'REQUEST_ID_CONFLICT')
+      ) {
+        setCheckoutIdempotencyKey(generateCheckoutIdempotencyKey());
+        setError(
+          lang === 'ar'
+            ? 'يوجد تعارض في مفتاح الإرسال المكرر لهذا الطلب. تم تجديد المفتاح — يرجى المحاولة مرة أخرى.'
+            : 'Submission key conflict detected for this request. A fresh key was generated — please try again.'
+        );
+        return;
+      }
       setError(
         lang === 'ar'
           ? 'تعذر إرسال طلب المراجعة. تحقق من نشر قواعد Firestore والمحاولة مجدداً.'
@@ -832,7 +969,7 @@ export function CustomerStorefrontPreview({
               />
               <input
                 type="text"
-                maxLength={VALIDATION_LIMITS.order.notesMaxLength}
+                maxLength={VALIDATION_LIMITS.orderRequest.notesMaxLength}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={t.prepNotePlaceholder}
@@ -997,6 +1134,10 @@ export function CustomerStorefrontPreview({
                               ? t.filterVerified
                               : req.status === 'reviewing'
                               ? t.filterUnderReview
+                              : req.status === 'unknown'
+                              ? lang === 'ar'
+                                ? 'حالة غير معروفة'
+                                : 'Unknown Status'
                               : t.filterPendingReview}
                           </span>
                         )}

@@ -18,6 +18,7 @@ import {
   deleteMediaFile,
   handleFirestoreError,
 } from '../lib/firebase';
+import { prepareCategoryMenuUpdates } from '../lib/authoritativePricing';
 import { CategoryItem, MenuItem, VALIDATION_LIMITS } from '../types';
 
 interface CategoryManagerModalProps {
@@ -161,8 +162,8 @@ export function CategoryManagerModal({
       setNeedsRulesPublish(true);
       setError(
         lang === 'ar'
-          ? 'تعذر الحفظ لأن قواعد Firestore في مشروع palm-metric-app لم يتم تحديثها بعد. انسخ القواعد أدناه وانشرها في Firebase Console ثم أعد المحاولة.'
-          : 'Action blocked by current Firestore rules in palm-metric-app. Copy and publish the updated rules below in Firebase Console, then try again.'
+          ? 'تعذر تنفيذ العملية بسبب قواعد أمان Firestore الحالية في مشروع palm-metric-app. يلزم نشر تحديث القواعد عبر مسار النشر المعتمد.'
+          : 'Action blocked by active Firestore security rules in palm-metric-app. Rules updates must be deployed through the verified repository workflow.'
       );
       return;
     }
@@ -231,11 +232,29 @@ export function CategoryManagerModal({
         const nextKey = nameEn;
         const path = `categories/${editingCat.id}`;
         const catRef = doc(db, 'categories', editingCat.id);
+        const affectedItems =
+          oldKey !== nextKey
+            ? menuItems.filter(
+                (item) => item.category === oldKey || item.category === oldNameEn
+              )
+            : [];
+
+        const migrationPlan =
+          oldKey !== nextKey
+            ? prepareCategoryMenuUpdates(affectedItems, nextKey, serverTimestamp())
+            : { ok: true as const, updates: [] };
+
+        if (!migrationPlan.ok) {
+          setError(lang === 'ar' ? migrationPlan.messageAr : migrationPlan.messageEn);
+          setSaving(false);
+          return;
+        }
 
         try {
           const existingSnap = await getDoc(catRef);
+          const batch = writeBatch(db);
           if (existingSnap.exists()) {
-            await updateDoc(catRef, {
+            batch.update(catRef, {
               key: nextKey,
               nameEn,
               nameAr,
@@ -246,7 +265,7 @@ export function CategoryManagerModal({
               updatedAt: serverTimestamp(),
             });
           } else {
-            await setDoc(catRef, {
+            batch.set(catRef, {
               key: nextKey,
               nameEn,
               nameAr,
@@ -258,32 +277,17 @@ export function CategoryManagerModal({
               updatedAt: serverTimestamp(),
             });
           }
+          for (const upd of migrationPlan.updates) {
+            batch.update(doc(db, 'menu', upd.itemId), upd.patch);
+          }
+          await batch.commit();
         } catch (err) {
           const code = (err as { code?: string })?.code;
           if (code === 'permission-denied') throw err;
-          handleFirestoreError(err, OperationType.UPDATE, path);
+          handleFirestoreError(err, OperationType.WRITE, path);
         }
 
         if (oldKey !== nextKey) {
-          const affectedItems = menuItems.filter(
-            (item) => item.category === oldKey || item.category === oldNameEn
-          );
-          if (affectedItems.length > 0) {
-            const batch = writeBatch(db);
-            for (const item of affectedItems) {
-              batch.update(doc(db, 'menu', item.id), {
-                category: nextKey,
-                updatedAt: serverTimestamp(),
-              });
-            }
-            try {
-              await batch.commit();
-            } catch (err) {
-              const code = (err as { code?: string })?.code;
-              if (code === 'permission-denied') throw err;
-              handleFirestoreError(err, OperationType.WRITE, 'menu');
-            }
-          }
           onCategoryRenamed?.(oldKey, nextKey);
         }
       } else {
@@ -316,8 +320,8 @@ export function CategoryManagerModal({
         setNeedsRulesPublish(true);
         setError(
           lang === 'ar'
-            ? 'تعذر الحفظ لأن قواعد Firestore في مشروع palm-metric-app لم يتم تحديثها بعد. انسخ القواعد أدناه وانشرها في Firebase Console ثم أعد المحاولة.'
-            : 'Save blocked by current Firestore rules in palm-metric-app. Copy and publish the updated rules below in Firebase Console, then try again.'
+            ? 'تعذر الحفظ بسبب قواعد أمان Firestore الحالية في مشروع palm-metric-app. يلزم نشر تحديث القواعد عبر مسار النشر المعتمد.'
+            : 'Save blocked by active Firestore security rules in palm-metric-app. Rules updates must be deployed through the verified repository workflow.'
         );
       } else {
         setError(
@@ -460,17 +464,24 @@ export function CategoryManagerModal({
   const executeReassignAndDelete = async (cat: CategoryItem) => {
     if (!reassignTargetKey) return;
     setError(null);
+    const affected = menuItems.filter(
+      (item) => item.category === cat.key || item.category === cat.nameEn
+    );
+    const migrationPlan = prepareCategoryMenuUpdates(
+      affected,
+      reassignTargetKey,
+      serverTimestamp()
+    );
+    if (!migrationPlan.ok) {
+      setError(lang === 'ar' ? migrationPlan.messageAr : migrationPlan.messageEn);
+      return;
+    }
+
     setBusyId(cat.id);
     try {
-      const affected = menuItems.filter(
-        (item) => item.category === cat.key || item.category === cat.nameEn
-      );
       const batch = writeBatch(db);
-      for (const item of affected) {
-        batch.update(doc(db, 'menu', item.id), {
-          category: reassignTargetKey,
-          updatedAt: serverTimestamp(),
-        });
+      for (const upd of migrationPlan.updates) {
+        batch.update(doc(db, 'menu', upd.itemId), upd.patch);
       }
       batch.delete(doc(db, 'categories', cat.id));
       await batch.commit();

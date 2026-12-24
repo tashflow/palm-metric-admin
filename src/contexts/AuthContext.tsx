@@ -13,9 +13,8 @@ import {
   db,
   googleProvider,
   handleFirestoreError,
-  isBootstrappedAdminEmail,
 } from '../lib/firebase';
-import { isBootstrappedAdminUid } from '../lib/adminAllowlist';
+import { isVerifiedAdminIdentity } from '../lib/adminAllowlist';
 
 export interface AuthDiagnostics {
   providerIds: string[];
@@ -134,18 +133,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     const hasGoogleProvider = providerIds.includes('google.com');
-    const isBootstrappedUid = isBootstrappedAdminUid(currentUser.uid);
-    const matchesBootstrapped =
-      isBootstrappedUid || isBootstrappedAdminEmail(effectiveEmail) || isBootstrappedAdminEmail(currentUser.email);
-
-    const isEmailVerified = Boolean(
-      currentUser.emailVerified ||
-        tokenEmailVerified ||
-        isBootstrappedUid ||
-        (hasGoogleProvider && effectiveEmail.length > 0)
+    const candidateEmails = Array.from(
+      new Set([effectiveEmail, currentUser.email?.trim() || ''].filter(Boolean))
     );
+    const primaryVerdict = isVerifiedAdminIdentity({
+      uid: currentUser.uid,
+      email: candidateEmails[0] || null,
+      emailVerified: currentUser.emailVerified === true,
+      tokenEmailVerified,
+      hasGoogleProvider,
+      isAnonymous: currentUser.isAnonymous,
+    });
+    const matchedVerdict =
+      candidateEmails.length > 1 && !primaryVerdict.allowed
+        ? candidateEmails
+            .map((emailCandidate) =>
+              isVerifiedAdminIdentity({
+                uid: currentUser.uid,
+                email: emailCandidate,
+                emailVerified: currentUser.emailVerified === true,
+                tokenEmailVerified,
+                hasGoogleProvider,
+                isAnonymous: currentUser.isAnonymous,
+              })
+            )
+            .find((v) => v.allowed) ?? primaryVerdict
+        : primaryVerdict;
 
-    if (!isEmailVerified) {
+    if (matchedVerdict.denialReason === 'unverified') {
       setIsAdmin(false);
       setIsBootstrappedAdmin(false);
       setDenialReason('unverified');
@@ -153,7 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    if (matchesBootstrapped) {
+    if (matchedVerdict.allowed && matchedVerdict.isBootstrapped) {
       setIsAdmin(true);
       setIsBootstrappedAdmin(true);
       setDenialReason(null);
@@ -165,7 +180,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const adminPath = `admins/${currentUser.uid}`;
     try {
       const adminSnap = await getDoc(doc(db, 'admins', currentUser.uid));
-      const allowed = adminSnap.exists();
+      const adminData = adminSnap.exists()
+        ? (adminSnap.data() as Record<string, unknown>)
+        : null;
+      const allowed = Boolean(
+        adminData && adminData.enabled === true && adminData.isAdmin === true
+      );
       setIsAdmin(allowed);
       setDenialReason(allowed ? null : 'not_admin');
     } catch (error) {

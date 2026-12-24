@@ -115,6 +115,7 @@ test('04. Customer: Customer cannot set authoritative pricing', async () => {
   store.seedMenuItem({ id: 'item-1', name: 'Test', category: 'Espresso', price: 20.00, inStock: true } as any);
   store.seedRequest(normalizeOrderRequest('req_p_1', {
     customerUid: 'c1',
+    status: 'pending_review',
     items: [{ itemId: 'item-1', quantity: 1, submittedUnitPrice: 5, selectedOptions: [] }]
   }));
   const res = await verifyOrderRequest({
@@ -173,6 +174,8 @@ test('12. Admin: Authorized verified email can access permitted Admin functional
     uid: 'random_uid',
     email: 'palmmatric1@gmail.com',
     emailVerified: true,
+    tokenEmailVerified: true,
+    hasGoogleProvider: true,
   });
   assert.equal(verdict.allowed, true);
 });
@@ -230,14 +233,14 @@ test('19. Admin: Admin request queries work under intended authorization model',
 test('20. Inventory: Sufficient stock passes verification', () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-s', name: 'Latte', category: 'Espresso', price: 15, stockQuantity: 20, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_s', { customerUid: 'c1', items: [{ itemId: 'item-s', quantity: 5, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_s', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-s', quantity: 5, selectedOptions: [] }] }));
   assert.ok(store.menu.get('item-s'));
 });
 
 test('21. Inventory: Insufficient stock blocks promotion', async () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-ins', name: 'Latte', category: 'Espresso', price: 15, stockQuantity: 2, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_ins', { customerUid: 'c1', items: [{ itemId: 'item-ins', quantity: 10, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_ins', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-ins', quantity: 10, selectedOptions: [] }] }));
   
   await assert.rejects(
     () => approveAndPromoteOrderRequest({ store, requestId: 'req_ins', actor: ADMIN_ACTOR }),
@@ -248,7 +251,7 @@ test('21. Inventory: Insufficient stock blocks promotion', async () => {
 test('22. Inventory: Zero stock blocks promotion', async () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-zero', name: 'Latte', category: 'Espresso', price: 15, stockQuantity: 0, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_zero', { customerUid: 'c1', items: [{ itemId: 'item-zero', quantity: 1, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_zero', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-zero', quantity: 1, selectedOptions: [] }] }));
   
   await assert.rejects(
     () => approveAndPromoteOrderRequest({ store, requestId: 'req_zero', actor: ADMIN_ACTOR }),
@@ -280,7 +283,7 @@ test('25. Inventory: Unmanaged inventory (infinite stock) bypasses stock restric
 test('26. Concurrency: Concurrent Admin approval handles race conditions securely', async () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-c', name: 'Latte', category: 'Espresso', price: 10, stockQuantity: 5, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_con', { customerUid: 'c1', items: [{ itemId: 'item-c', quantity: 2, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_con', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-c', quantity: 2, selectedOptions: [] }] }));
   
   const p1 = approveAndPromoteOrderRequest({ store, requestId: 'req_con', actor: ADMIN_ACTOR });
   const p2 = approveAndPromoteOrderRequest({ store, requestId: 'req_con', actor: ADMIN_ACTOR });
@@ -292,7 +295,7 @@ test('26. Concurrency: Concurrent Admin approval handles race conditions securel
 test('27. Concurrency: Duplicate promotion prevented by idempotent check', async () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-dp', name: 'Latte', category: 'Espresso', price: 10, stockQuantity: 10, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_dp', { customerUid: 'c1', items: [{ itemId: 'item-dp', quantity: 1, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_dp', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-dp', quantity: 1, selectedOptions: [] }] }));
   
   const first = await approveAndPromoteOrderRequest({ store, requestId: 'req_dp', actor: ADMIN_ACTOR });
   const second = await approveAndPromoteOrderRequest({ store, requestId: 'req_dp', actor: ADMIN_ACTOR });
@@ -302,7 +305,7 @@ test('27. Concurrency: Duplicate promotion prevented by idempotent check', async
 
 test('28. Concurrency: Failed transaction rolls back cleanly', async () => {
   const store = new Stage04NMockStore();
-  store.seedRequest(normalizeOrderRequest('req_fail', { customerUid: 'c1', items: [{ itemId: 'nonexistent', quantity: 1, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_fail', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'nonexistent', quantity: 1, selectedOptions: [] }] }));
   await assert.rejects(
     () => approveAndPromoteOrderRequest({ store, requestId: 'req_fail', actor: ADMIN_ACTOR })
   );
@@ -318,7 +321,7 @@ test('29. Concurrency: Order-number collision avoided via deterministic unique g
 test('30. Concurrency: Replay with matching metadata succeeds as idempotent', async () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-m1', name: 'Latte', category: 'Espresso', price: 10, stockQuantity: 10, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_m1', { customerUid: 'c1', items: [{ itemId: 'item-m1', quantity: 1, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_m1', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-m1', quantity: 1, selectedOptions: [] }] }));
   const r1 = await approveAndPromoteOrderRequest({ store, requestId: 'req_m1', actor: ADMIN_ACTOR });
   const r2 = await approveAndPromoteOrderRequest({ store, requestId: 'req_m1', actor: ADMIN_ACTOR });
   assert.equal(r1.order.id, r2.order.id);
@@ -327,7 +330,7 @@ test('30. Concurrency: Replay with matching metadata succeeds as idempotent', as
 test('31. Concurrency: Replay with mismatched metadata maintains official record', async () => {
   const store = new Stage04NMockStore();
   store.seedMenuItem({ id: 'item-m2', name: 'Latte', category: 'Espresso', price: 10, stockQuantity: 10, inStock: true } as any);
-  store.seedRequest(normalizeOrderRequest('req_m2', { customerUid: 'c1', items: [{ itemId: 'item-m2', quantity: 1, selectedOptions: [] }] }));
+  store.seedRequest(normalizeOrderRequest('req_m2', { customerUid: 'c1', status: 'pending_review', items: [{ itemId: 'item-m2', quantity: 1, selectedOptions: [] }] }));
   const r1 = await approveAndPromoteOrderRequest({ store, requestId: 'req_m2', actor: ADMIN_ACTOR });
   store.requests.set('req_m2', { ...store.requests.get('req_m2')!, customerName: 'Modified Name' });
   const r2 = await approveAndPromoteOrderRequest({ store, requestId: 'req_m2', actor: ADMIN_ACTOR });

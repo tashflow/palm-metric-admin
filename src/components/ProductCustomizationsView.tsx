@@ -514,8 +514,8 @@ export function ProductCustomizationsView({
         setLocalRulesBlocked(true);
         setSaveError(
           lang === 'ar'
-            ? 'تعذر الحفظ لأن قواعد Firestore في palm-metric-app لا تتضمن مجموعة productCustomizations بعد. انسخ القواعد المحدّثة أدناه وراجعها قبل النشر.'
-            : 'Save blocked because Firestore rules in palm-metric-app have not been updated for productCustomizations yet. Review and publish the updated rules.'
+            ? 'تعذر الحفظ بسبب قواعد أمان Firestore الحالية في مشروع palm-metric-app لمجموعة productCustomizations. يلزم نشر القواعد عبر مسار النشر المعتمد.'
+            : 'Save blocked by active Firestore security rules in palm-metric-app for productCustomizations. Rules updates must be deployed through the verified repository workflow.'
         );
       } else {
         setSaveError(

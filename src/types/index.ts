@@ -7,6 +7,7 @@ export const DEFAULT_MENU_CATEGORIES: string[] = [
   'Espresso',
   'Matcha',
   'Specialty',
+  'Coffee of the Day',
   'Cold Drinks',
   'Food',
 ];
@@ -84,6 +85,7 @@ export interface MenuItem {
   isAvailable?: boolean;
   available?: boolean;
   outOfStock?: boolean;
+  stockStatus?: string;
   stockQuantity?: number;
   stockCount?: number;
   imageUrl: string;
@@ -159,6 +161,7 @@ export interface OrderLineItem {
   basePrice?: number;
   customizationTotal?: number;
   quantity: number;
+  selectedSizeId?: string;
   milkOption?: MilkOption;
   milkExtraPrice?: number;
   temperature?: TemperatureOption;
@@ -166,6 +169,64 @@ export interface OrderLineItem {
   specialInstructions?: string;
   note?: string;
   imageUrl?: string;
+}
+
+export type InventoryReconciliationStatus =
+  | 'reconciliation_completed'
+  | 'inventory_reconciliation_pending';
+
+export type StockRestorationResolutionState =
+  | 'restored'
+  | 'unmanaged_catalog_item'
+  | 'missing_menu_doc'
+  | 'invalid_stock_state';
+
+export interface InventoryReconciliationItem {
+  itemId: string;
+  requestedQuantity: number;
+  restored: boolean;
+  resolutionState: StockRestorationResolutionState;
+  previousStock?: number;
+  restoredStock?: number;
+}
+
+export interface InventoryReconciliationRecord {
+  orderId: string;
+  orderNumber: string;
+  sourceRequestId?: string;
+  status: InventoryReconciliationStatus;
+  items: InventoryReconciliationItem[];
+  unresolvedItemIds?: string[];
+  createdBy: string;
+  createdByEmail?: string;
+  createdAt?: Timestamp | null;
+  updatedBy: string;
+  updatedByEmail?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export type OrderAuditAction =
+  | 'order_cancelled'
+  | 'status_updated'
+  | 'inventory_reconciled';
+
+export interface OrderAuditEntry {
+  id: string;
+  orderId: string;
+  orderNumber?: string;
+  sourceRequestId?: string;
+  action: OrderAuditAction;
+  actorUid: string;
+  actorEmail?: string;
+  actorRole: 'admin';
+  fromStatus?: OrderStatus;
+  toStatus: OrderStatus;
+  stockRestored?: boolean;
+  reconciliationStatus?: InventoryReconciliationStatus;
+  note?: string;
+  reason?: string;
+  createdAtIso: string;
+  createdAt?: Timestamp | null;
 }
 
 export interface Order {
@@ -185,6 +246,7 @@ export interface Order {
   paymentStatus?: 'unpaid' | 'pending' | 'paid' | 'pay_at_pickup';
   status: OrderStatus;
   notes?: string;
+  notesTruncated?: boolean;
   sourceApp?: string;
   lang?: 'ar' | 'en';
   idempotencyKey?: string;
@@ -195,6 +257,12 @@ export interface Order {
   approvedBy?: string;
   approvedByEmail?: string;
   approvedAt?: Timestamp | null;
+  cancelledBy?: string;
+  cancelledByEmail?: string;
+  cancelledAt?: Timestamp | null;
+  cancellationReason?: string;
+  stockRestored?: boolean;
+  reconciliationStatus?: InventoryReconciliationStatus;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -204,7 +272,8 @@ export type OrderRequestStatus =
   | 'reviewing'
   | 'verified'
   | 'rejected'
-  | 'order_created';
+  | 'order_created'
+  | 'unknown';
 
 export const ORDER_REQUEST_STATUSES: OrderRequestStatus[] = [
   'pending_review',
@@ -238,6 +307,7 @@ export interface OrderRequestItemInput {
   name?: string;
   nameAr?: string;
   quantity: number;
+  selectedSizeId?: string;
   milkOption?: MilkOption;
   temperature?: TemperatureOption;
   selectedCustomizations?: OrderRequestSubmittedCustomization[];
@@ -254,6 +324,7 @@ export interface PricingValidationIssue {
     | 'UNKNOWN_PRODUCT'
     | 'OUT_OF_STOCK'
     | 'INSUFFICIENT_STOCK'
+    | 'INVALID_STOCK'
     | 'INVALID_CATALOG_PRICE'
     | 'INVALID_QUANTITY'
     | 'CUSTOMIZATIONS_DISABLED'
@@ -264,6 +335,8 @@ export interface PricingValidationIssue {
     | 'MAX_SELECTIONS_EXCEEDED'
     | 'BROKEN_REQUIRED_GROUP'
     | 'SPECIAL_INSTRUCTIONS_DISABLED'
+    | 'SPECIAL_INSTRUCTIONS_TOO_LONG'
+    | 'ORDER_NOTES_TOO_LONG'
     | 'INVALID_MODIFIER'
     | 'CLIENT_PRICE_MISMATCH'
     | 'EMPTY_ITEMS'
@@ -392,8 +465,10 @@ export interface OrderRequest {
   items: OrderRequestItemInput[];
   notes?: string;
   orderNote?: string;
+  notesTruncated?: boolean;
   status: OrderRequestStatus;
   reviewStatus: OrderRequestReviewStatus;
+  rawStatus?: string;
   requestSource?: string;
   sourceApp?: string;
   lang?: 'ar' | 'en';
@@ -417,6 +492,8 @@ export interface OrderRequest {
   rejectedAt?: Timestamp | null;
   rejectionReason?: string;
   auditTrail?: OrderRequestAuditEntry[];
+  idempotencyKey?: string;
+  payloadHash?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -427,6 +504,7 @@ export const VALIDATION_LIMITS = {
     descriptionMaxLength: 400,
     priceMax: 10000,
     coconutMilkPriceMax: 500,
+    stockQuantityMax: 100000,
     categoryMaxLength: 60,
     imageUrlMaxLength: 2048,
     storagePathMaxLength: 512,
@@ -444,16 +522,22 @@ export const VALIDATION_LIMITS = {
     orderNumberMaxLength: 32,
     customerNameMaxLength: 80,
     customerContactMaxLength: 80,
-    notesMaxLength: 240,
-    maxItems: 50,
+    notesMaxLength: 220,
+    specialInstructionsMaxLength: 160,
+    maxItems: 5,
+    maxQuantityPerItem: 50,
+    maxSelectedCustomizationsPerItem: 8,
     orderNumberPattern: /^[a-zA-Z0-9_-]+$/,
   },
   orderRequest: {
     referenceMaxLength: 32,
+    rejectionReasonMinLength: 3,
     rejectionReasonMaxLength: 300,
-    notesMaxLength: 300,
-    maxItems: 50,
+    notesMaxLength: 220,
+    specialInstructionsMaxLength: 160,
+    maxItems: 5,
     maxQuantityPerItem: 50,
+    maxSelectedCustomizationsPerItem: 8,
     referencePattern: /^REQ-[a-zA-Z0-9_-]+$/,
   },
   productCustomization: {
@@ -464,7 +548,7 @@ export const VALIDATION_LIMITS = {
     maxOptionsPerGroup: 10,
     maxAdditionalPrice: 500,
     maxDisplayOrder: 100,
-    specialInstructionsMaxLength: 240,
+    specialInstructionsMaxLength: 160,
     idPattern: /^[a-zA-Z0-9_-]+$/,
   },
 } as const;

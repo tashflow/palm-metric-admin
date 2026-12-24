@@ -35,17 +35,16 @@ export function isVerifiedAdminIdentity(params: {
   if (params.isAnonymous) {
     return { allowed: false, isBootstrapped: false, denialReason: 'not_admin' };
   }
-  const uidAllowed = isBootstrappedAdminUid(params.uid);
-  const emailAllowed = isBootstrappedAdminEmail(params.email);
   const verified = Boolean(
-    params.emailVerified ||
-      params.tokenEmailVerified ||
-      uidAllowed ||
-      (params.hasGoogleProvider && Boolean(params.email && params.email.trim()))
+    params.emailVerified === true &&
+      params.tokenEmailVerified === true &&
+      params.hasGoogleProvider === true
   );
   if (!verified) {
     return { allowed: false, isBootstrapped: false, denialReason: 'unverified' };
   }
+  const uidAllowed = isBootstrappedAdminUid(params.uid);
+  const emailAllowed = isBootstrappedAdminEmail(params.email);
   if (uidAllowed || emailAllowed) {
     return { allowed: true, isBootstrapped: true, denialReason: null };
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { FIRESTORE_RULES_TEXT } from './firestoreRulesText';
+import * as firestoreRulesModule from './firestoreRulesText';
 import { buildCartLineKey, getMilkExtraPrice, resolveItemModifiers } from './modifiers';
 import {
   calculateCustomizationExtraPrice,
@@ -215,8 +215,10 @@ test('firestore.rules fixes sign_in_provider privilege escalation and secures pr
   const rulesPath = path.resolve(process.cwd(), 'firestore.rules');
   const rulesText = fs.readFileSync(rulesPath, 'utf8');
 
-  // Exact match between firestore.rules and FIRESTORE_RULES_TEXT helper
-  assert.equal(rulesText.trim(), FIRESTORE_RULES_TEXT.trim());
+  // REM-01: Runtime bundle must not expose raw copy-paste Rules text or Console Rules URL
+  assert.equal('FIRESTORE_RULES_TEXT' in firestoreRulesModule, false);
+  assert.equal('FIREBASE_CONSOLE_RULES_URL' in firestoreRulesModule, false);
+  assert.ok(firestoreRulesModule.RULES_DEPLOYMENT_ADVISORY.en.length > 0);
 
   // Vulnerability removed
   assert.equal(

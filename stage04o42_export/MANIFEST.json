@@ -1,0 +1,30 @@
+{
+  "stage": "STAGE 04O.42A",
+  "title": "Exact Admin Artifact Export for Customer Cross-App Verification",
+  "sourceWorkspace": "Verda Admin \u2014 Specialty Coffee & Food Management",
+  "exportedAtIso": "2026-12-22T07:34:10.988143Z",
+  "mode": "STRICTLY_READ_ONLY_EXPORT",
+  "sourceModified": false,
+  "files": [
+    {
+      "originalPath": "firestore.spark.rules",
+      "exportedPath": "stage04o42_export/firestore.spark.rules",
+      "byteSize": 33516,
+      "sha256": "b43c958c771bfa3f31f096ad47259670b15e8b5737dbfd6f5a789f269e3ed426",
+      "exportedByteSize": 33516,
+      "exportedSha256": "b43c958c771bfa3f31f096ad47259670b15e8b5737dbfd6f5a789f269e3ed426",
+      "hashVerified": true,
+      "byteIdentical": true
+    },
+    {
+      "originalPath": "firebase-blueprint.json",
+      "exportedPath": "stage04o42_export/firebase-blueprint.json",
+      "byteSize": 25256,
+      "sha256": "a5cddfc7eb911b41f649eb4fd4cf2cdd1bdc3161baef1c8dc8cdb4f38f2c5fbb",
+      "exportedByteSize": 25256,
+      "exportedSha256": "a5cddfc7eb911b41f649eb4fd4cf2cdd1bdc3161baef1c8dc8cdb4f38f2c5fbb",
+      "hashVerified": true,
+      "byteIdentical": true
+    }
+  ]
+}

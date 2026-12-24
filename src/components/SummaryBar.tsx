@@ -15,16 +15,29 @@ function isSameLocalDay(date: Date, reference: Date): boolean {
   );
 }
 
-export function SummaryBar({ orders, menuItems, loading }: SummaryBarProps) {
-  const { t } = useLanguage();
-  const now = new Date();
+export interface DashboardOrderSummary {
+  todaysTotalOrders: number;
+  todaysRevenue: number;
+  avgOrder: number;
+  pendingOrPreparingCount: number;
+  readyCount: number;
+  activeMenuCount: number;
+  totalMenuCount: number;
+}
+
+export function computeDashboardOrderSummary(
+  orders: Order[],
+  menuItems: MenuItem[],
+  referenceDate: Date = new Date()
+): DashboardOrderSummary {
   const todaysOrders = orders.filter((order) => {
+    if (order.status === 'Cancelled') return false;
     if (!order.createdAt) return true;
-    return isSameLocalDay(order.createdAt.toDate(), now);
+    return isSameLocalDay(order.createdAt.toDate(), referenceDate);
   });
 
   const todaysRevenue = todaysOrders.reduce((sum, order) => sum + (order.totalBill || 0), 0);
-  const pendingOrPreparing = todaysOrders.filter(
+  const pendingOrPreparingCount = todaysOrders.filter(
     (order) => order.status === 'Pending' || order.status === 'Preparing'
   ).length;
   const readyCount = todaysOrders.filter((order) => order.status === 'Ready').length;
@@ -32,6 +45,29 @@ export function SummaryBar({ orders, menuItems, loading }: SummaryBarProps) {
   const activeMenuCount = menuItems.filter((item) => item.inStock).length;
   const totalMenuCount = menuItems.length;
   const avgOrder = todaysOrders.length > 0 ? todaysRevenue / todaysOrders.length : 0;
+
+  return {
+    todaysTotalOrders: todaysOrders.length,
+    todaysRevenue,
+    avgOrder,
+    pendingOrPreparingCount,
+    readyCount,
+    activeMenuCount,
+    totalMenuCount,
+  };
+}
+
+export function SummaryBar({ orders, menuItems, loading }: SummaryBarProps) {
+  const { t } = useLanguage();
+  const {
+    todaysTotalOrders,
+    todaysRevenue,
+    avgOrder,
+    pendingOrPreparingCount,
+    readyCount,
+    activeMenuCount,
+    totalMenuCount,
+  } = computeDashboardOrderSummary(orders, menuItems, new Date());
 
   return (
     <section
@@ -47,11 +83,11 @@ export function SummaryBar({ orders, menuItems, loading }: SummaryBarProps) {
               <div className="h-8 w-16 bg-[#E8EFEA] rounded animate-pulse" />
             ) : (
               <span className="font-display text-2xl font-semibold text-[#162019] tabular-nums">
-                {todaysOrders.length}
+                {todaysTotalOrders}
               </span>
             )}
             <span className="text-xs text-[#6B786F] tabular-nums">
-              {pendingOrPreparing} {t.activeLabel} · {readyCount} {t.readyLabel}
+              {pendingOrPreparingCount} {t.activeLabel} · {readyCount} {t.readyLabel}
             </span>
           </div>
         </div>

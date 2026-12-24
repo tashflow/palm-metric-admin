@@ -1,12 +1,14 @@
-import { initializeApp } from 'firebase/app';
+import { type FirebaseApp, initializeApp } from 'firebase/app';
 import { getAnalytics, isSupported as isAnalyticsSupported } from 'firebase/analytics';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import {
+  type Firestore,
   deleteDoc,
   doc,
   getDoc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   serverTimestamp,
   setDoc,
 } from 'firebase/firestore';
@@ -17,6 +19,7 @@ import {
   ref,
   uploadBytesResumable,
 } from 'firebase/storage';
+import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 import {
   BOOTSTRAPPED_ADMIN_EMAILS,
@@ -27,18 +30,51 @@ export { BOOTSTRAPPED_ADMIN_EMAILS, isBootstrappedAdminEmail };
 export const FIRESTORE_MEDIA_PREFIX = 'firestore-media://';
 export const FIRESTORE_STORAGE_PATH_PREFIX = 'firestore-media/';
 
+export const AUTHORITATIVE_FIREBASE_PROJECT_ID = 'palm-metric-app' as const;
+export const AUTHORITATIVE_FIRESTORE_DATABASE_ID = '(default)' as const;
+
+const appletProjectId = firebaseAppletConfig.projectId?.trim();
+const appletDatabaseId = firebaseAppletConfig.firestoreDatabaseId?.trim() || '(default)';
+
+if (appletProjectId && appletProjectId !== AUTHORITATIVE_FIREBASE_PROJECT_ID) {
+  throw new Error(
+    `Refusing Firebase initialization: expected projectId "${AUTHORITATIVE_FIREBASE_PROJECT_ID}", received "${appletProjectId}".`
+  );
+}
+
+if (appletDatabaseId !== AUTHORITATIVE_FIRESTORE_DATABASE_ID) {
+  throw new Error(
+    `Refusing Firebase initialization: expected firestoreDatabaseId "${AUTHORITATIVE_FIRESTORE_DATABASE_ID}", received "${appletDatabaseId}".`
+  );
+}
+
 const firebaseConfig = {
-  apiKey: 'AIzaSyBmmyvlE3GKl8PVc1LHNBZOsl_MkqCWPlo',
-  authDomain: 'palm-metric-app.firebaseapp.com',
+  ...firebaseAppletConfig,
   projectId: 'palm-metric-app',
-  storageBucket: 'palm-metric-app.firebasestorage.app',
-  messagingSenderId: '522581928710',
-  appId: '1:522581928710:web:993ecee99d938707fc8c87',
-  measurementId: 'G-2JWQ84KMLT',
 };
 
+const firestoreDatabaseId = AUTHORITATIVE_FIRESTORE_DATABASE_ID;
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+
+function initFirestoreClient(firebaseApp: FirebaseApp): Firestore {
+  if (typeof window === 'undefined') {
+    return getFirestore(firebaseApp, firestoreDatabaseId);
+  }
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        experimentalForceLongPolling: true,
+      },
+      firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(firebaseApp, firestoreDatabaseId);
+  }
+}
+
+export const db = initFirestoreClient(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 storage.maxUploadRetryTime = 8000;
@@ -107,16 +143,69 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+export type FirebaseConnectionStatus = 'connecting' | 'online' | 'offline' | 'error';
+
+let connectionStatus: FirebaseConnectionStatus = 'connecting';
+let connectionProbePromise: Promise<FirebaseConnectionStatus> | null = null;
+
+export async function checkFirebaseConnection(): Promise<FirebaseConnectionStatus> {
+  if (connectionProbePromise) return connectionProbePromise;
+  if (typeof window === 'undefined') return 'online';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    connectionStatus = 'offline';
+    return 'offline';
   }
+
+  connectionProbePromise = (async () => {
+    try {
+      const probePromise = getDocFromServer(doc(db, 'test', 'connection'));
+      const timeoutPromise = new Promise((_, reject) =>
+        window.setTimeout(() => reject(new Error('connection-timeout')), 3000)
+      );
+      await Promise.race([probePromise, timeoutPromise]);
+      connectionStatus = 'online';
+      return 'online';
+    } catch (err: unknown) {
+      const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+      const message = err instanceof Error ? err.message : String(err);
+
+      // Any backend response error (permission-denied, not-found, unauthenticated, etc.)
+      // proves that the client successfully reached the Cloud Firestore backend.
+      const isBackendReachable = Boolean(code) || message.includes('permission') || message.includes('unauthenticated') || message.includes('not found');
+
+      if (isBackendReachable) {
+        connectionStatus = 'online';
+        return 'online';
+      }
+
+      const isTemporaryNetwork =
+        code === 'unavailable' ||
+        code === 'deadline-exceeded' ||
+        code === 'connection-timeout' ||
+        message.includes('offline') ||
+        message.includes('timeout') ||
+        message.includes('connection-timeout') ||
+        message.includes('backend didn\'t respond') ||
+        message.includes('failed to fetch');
+
+      if (isTemporaryNetwork) {
+        connectionStatus = 'offline';
+      } else {
+        connectionStatus = 'error';
+        console.error(`Firebase Connection Error [${code}]:`, message);
+      }
+      return connectionStatus;
+    }
+  })();
+
+  return connectionProbePromise;
 }
-void testConnection();
+
+export function getFirebaseConnectionStatus(): FirebaseConnectionStatus {
+  return connectionStatus;
+}
+
+void checkFirebaseConnection();
 
 export interface UploadResult {
   downloadUrl: string;

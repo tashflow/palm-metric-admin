@@ -1,8 +1,17 @@
 import { useMemo, useState } from 'react';
-import { deleteDoc, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import { ArrowRight, Check, Clock, Search, ShoppingBag, Trash2 } from 'lucide-react';
+import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { ArrowRight, Ban, Check, Clock, Search, ShoppingBag } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import { useLanguage } from '../contexts/LanguageContext';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import {
+  OrderWorkflowError,
+  buildOrderStatusUpdatePayload,
+  canCancelOrderStatus,
+  canTransitionOrderStatus,
+  cancelOfficialOrder,
+  createFirestoreOrderRequestStore,
+} from '../lib/orderRequests';
 import { ORDER_STATUSES, Order, OrderStatus, formatPrice } from '../types';
 
 interface LiveOrdersViewProps {
@@ -26,13 +35,15 @@ export function LiveOrdersView({
   highlightedOrderId = null,
   onOpenCustomerPreview,
 }: LiveOrdersViewProps) {
+  const { user, resolvedEmail } = useAuth();
   const { lang, t, statusLabel, localizedItemName } = useLanguage();
   const [statusFilter, setStatusFilter] = useState<'All' | OrderStatus>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null);
+  const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   const formatOrderTimestamp = (order: Order): string => {
     if (!order.createdAt) return t.justNow;
@@ -88,36 +99,78 @@ export function LiveOrdersView({
     });
   }, [orders, statusFilter, searchQuery, localizedItemName]);
 
-  const handleStatusChange = async (orderId: string, nextStatus: OrderStatus) => {
+  const handleStatusChange = async (order: Order, nextStatus: OrderStatus) => {
+    if (!canTransitionOrderStatus(order.status)) return;
     setUpdateError(null);
-    setUpdatingId(orderId);
-    const path = `orders/${orderId}`;
+    setUpdatingId(order.id);
+    const path = `orders/${order.id}`;
     try {
-      await updateDoc(doc(db, 'orders', orderId), {
-        status: nextStatus,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(
+        doc(db, 'orders', order.id),
+        buildOrderStatusUpdatePayload(nextStatus, serverTimestamp())
+      );
     } catch (error) {
-      setUpdateError(t.orderStatusUpdateError);
-      handleFirestoreError(error, OperationType.UPDATE, path);
+      const code = (error as { code?: string })?.code;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (code === 'permission-denied' || msg.toLowerCase().includes('insufficient permissions')) {
+        setUpdateError(t.orderStatusUpdateError);
+      } else {
+        setUpdateError(t.orderStatusUpdateError);
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
     } finally {
       setUpdatingId(null);
     }
   };
 
-  const handleDeleteOrderConfirmed = async () => {
-    if (!confirmDeleteOrder) return;
-    setDeleting(true);
-    const target = confirmDeleteOrder;
+  const handleCancelOrderConfirmed = async () => {
+    if (!confirmCancelOrder || !canCancelOrderStatus(confirmCancelOrder.status)) return;
+    if (!user) {
+      setUpdateError(t.cancelOrderRulesBlocked);
+      setConfirmCancelOrder(null);
+      return;
+    }
+    setUpdateError(null);
+    setReconciliationNotice(null);
+    setCancelling(true);
+    const target = confirmCancelOrder;
     const path = `orders/${target.id}`;
     try {
-      await deleteDoc(doc(db, 'orders', target.id));
-      setConfirmDeleteOrder(null);
+      const store = createFirestoreOrderRequestStore(db);
+      const result = await cancelOfficialOrder({
+        store,
+        orderId: target.id,
+        actor: {
+          uid: user.uid,
+          email: resolvedEmail || user.email || undefined,
+        },
+      });
+      setConfirmCancelOrder(null);
+      if (result.unresolvedItemIds.length > 0) {
+        setReconciliationNotice(
+          `${t.reconciliationPendingNotice} (${result.unresolvedItemIds.join(', ')})`
+        );
+      }
     } catch (error) {
-      setUpdateError(t.orderStatusUpdateError);
-      handleFirestoreError(error, OperationType.DELETE, path);
+      setConfirmCancelOrder(null);
+      if (error instanceof OrderWorkflowError && error.code === 'ALREADY_CANCELLED') {
+        setUpdateError(t.alreadyCancelledError);
+        return;
+      }
+      if (error instanceof OrderWorkflowError) {
+        setUpdateError(t.orderCancelAtomicError);
+        return;
+      }
+      const code = (error as { code?: string })?.code;
+      const msg = error instanceof Error ? error.message : String(error);
+      if (code === 'permission-denied' || msg.toLowerCase().includes('insufficient permissions')) {
+        setUpdateError(t.cancelOrderRulesBlocked);
+      } else {
+        setUpdateError(t.orderCancelAtomicError);
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      }
     } finally {
-      setDeleting(false);
+      setCancelling(false);
     }
   };
 
@@ -168,6 +221,12 @@ export function LiveOrdersView({
         </div>
       )}
 
+      {reconciliationNotice && (
+        <div className="p-3 rounded-xl bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E]">
+          {reconciliationNotice}
+        </div>
+      )}
+
       {/* Orders List */}
       {loading ? (
         <div className="space-y-3">
@@ -213,8 +272,12 @@ export function LiveOrdersView({
         <div className="space-y-3">
           {filteredOrders.map((order) => {
             const currentIndex = ORDER_STATUSES.indexOf(order.status);
+            const canTransition = canTransitionOrderStatus(order.status);
+            const canCancel = canCancelOrderStatus(order.status);
             const nextStatus =
-              currentIndex >= 0 && currentIndex < ORDER_STATUSES.length - 1
+              canTransition &&
+              currentIndex >= 0 &&
+              currentIndex < ORDER_STATUSES.length - 1
                 ? ORDER_STATUSES[currentIndex + 1]
                 : null;
             const isUpdating = updatingId === order.id;
@@ -311,6 +374,11 @@ export function LiveOrdersView({
                               name: item.name,
                               nameAr: item.nameAr,
                             })}
+                            {item.selectedSizeId && (
+                              <span dir="ltr" className="font-mono text-xs text-[#2C4435] ms-1">
+                                · {item.selectedSizeId}
+                              </span>
+                            )}
                             {modifiers.length > 0 && (
                               <span className="text-xs text-[#2C4435] ms-1">
                                 · {modifiers.join(' · ')}
@@ -352,12 +420,12 @@ export function LiveOrdersView({
                           <button
                             key={statusOption}
                             type="button"
-                            disabled={isUpdating || isCurrent}
-                            onClick={() => handleStatusChange(order.id, statusOption)}
+                            disabled={isUpdating || isCurrent || !canTransition}
+                            onClick={() => handleStatusChange(order, statusOption)}
                             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:cursor-default ${
                               isCurrent
                                 ? STATUS_BUTTON_STYLES[statusOption]
-                                : 'bg-[#F5F6F4] border-[#E1E5E0] text-[#4A584F] hover:bg-[#E8EFEA] hover:border-[#B6C7BC] hover:text-[#223629]'
+                                : 'bg-[#F5F6F4] border-[#E1E5E0] text-[#4A584F] hover:bg-[#E8EFEA] hover:border-[#B6C7BC] hover:text-[#223629] disabled:opacity-50'
                             }`}
                           >
                             {isCurrent && <Check className="w-3 h-3 shrink-0" />}
@@ -367,18 +435,25 @@ export function LiveOrdersView({
                       })}
 
                       {order.status === 'Cancelled' && (
-                        <span
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium ${STATUS_BUTTON_STYLES.Cancelled}`}
-                        >
-                          {statusLabel('Cancelled')}
-                        </span>
+                        <>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium ${STATUS_BUTTON_STYLES.Cancelled}`}
+                          >
+                            {statusLabel('Cancelled')}
+                          </span>
+                          {order.reconciliationStatus === 'inventory_reconciliation_pending' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] text-[#92400E] text-[11px] font-medium">
+                              {t.reconciliationPendingBadge}
+                            </span>
+                          )}
+                        </>
                       )}
 
                       {nextStatus && (
                         <button
                           type="button"
                           disabled={isUpdating}
-                          onClick={() => handleStatusChange(order.id, nextStatus)}
+                          onClick={() => handleStatusChange(order, nextStatus)}
                           className="ms-1 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#2C4435] hover:bg-[#223629] disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer"
                         >
                           <span>
@@ -388,15 +463,18 @@ export function LiveOrdersView({
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteOrder(order)}
-                        aria-label={t.deleteOrderAction}
-                        title={t.deleteOrderAction}
-                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-transparent text-xs font-medium text-[#6B786F] hover:bg-[#FEF2F2] hover:text-[#991B1B] transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canCancel && (
+                        <button
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() => setConfirmCancelOrder(order)}
+                          aria-label={t.cancelOrderAction}
+                          title={t.cancelOrderAction}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-transparent text-xs font-medium text-[#6B786F] hover:bg-[#FEF2F2] hover:text-[#991B1B] disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          <Ban className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -406,36 +484,36 @@ export function LiveOrdersView({
         </div>
       )}
 
-      {confirmDeleteOrder && (
+      {confirmCancelOrder && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={t.deleteOrderAction}
+          aria-label={t.cancelOrderAction}
           className="fixed inset-0 z-50 bg-[#162019]/40 backdrop-blur-[2px] flex items-center justify-center p-4"
         >
           <div className="bg-white border border-[#E1E5E0] rounded-2xl w-full max-w-sm p-6 space-y-4">
             <h3 className="font-display text-base font-semibold text-[#162019]">
               {lang === 'ar'
-                ? `حذف الطلب #${confirmDeleteOrder.orderNumber}؟`
-                : `Delete order #${confirmDeleteOrder.orderNumber}?`}
+                ? `إلغاء الطلب #${confirmCancelOrder.orderNumber}؟`
+                : `Cancel order #${confirmCancelOrder.orderNumber}?`}
             </h3>
-            <p className="text-sm text-[#4A584F]">{t.deleteOrderConfirmBody}</p>
+            <p className="text-sm text-[#4A584F]">{t.cancelOrderConfirmBody}</p>
             <div className="flex items-center justify-end gap-2.5 pt-2">
               <button
                 type="button"
-                disabled={deleting}
-                onClick={() => setConfirmDeleteOrder(null)}
+                disabled={cancelling}
+                onClick={() => setConfirmCancelOrder(null)}
                 className="px-4 py-2 rounded-xl border border-[#E1E5E0] text-xs font-medium text-[#4A584F] hover:bg-[#F5F6F4] cursor-pointer"
               >
                 {t.cancel}
               </button>
               <button
                 type="button"
-                disabled={deleting}
-                onClick={handleDeleteOrderConfirmed}
+                disabled={cancelling}
+                onClick={handleCancelOrderConfirmed}
                 className="px-4 py-2 rounded-xl bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
               >
-                {deleting ? t.deleting : t.deleteOrderAction}
+                {cancelling ? t.cancellingOrder : t.cancelOrderAction}
               </button>
             </div>
           </div>

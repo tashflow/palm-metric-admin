@@ -5,6 +5,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  runTransaction,
   serverTimestamp,
   updateDoc,
 } from 'firebase/firestore';
@@ -36,7 +37,18 @@ import {
   uploadMediaFile,
 } from '../lib/firebase';
 import { PALM_METRIC_MENU, syncPalmMetricMenu } from '../lib/defaultMenu';
+import {
+  MenuCreateValidationError,
+  getCustomerIdentityASkuEntry,
+  getUnseededRecognizedSkus,
+  prepareMenuItemCreatePayload,
+} from '../lib/catalogRegistry';
 import { resolveItemModifiers } from '../lib/modifiers';
+import {
+  MenuStockSyncError,
+  buildAdminStockSyncPatch,
+  prepareMenuStockToggleUpdate,
+} from '../lib/authoritativePricing';
 import {
   CategoryItem,
   CoffeeOptionsSettings,
@@ -63,10 +75,12 @@ interface MenuManagerViewProps {
 type ModifierMode = 'auto' | 'enabled' | 'disabled';
 
 interface MenuFormState {
+  customId: string;
   name: string;
   nameAr: string;
   category: MenuCategory;
   price: string;
+  stockQuantity: string;
   description: string;
   descriptionAr: string;
   inStock: boolean;
@@ -78,10 +92,12 @@ interface MenuFormState {
 }
 
 const INITIAL_FORM: MenuFormState = {
+  customId: '',
   name: '',
   nameAr: '',
   category: 'V60',
   price: '',
+  stockQuantity: '',
   description: '',
   descriptionAr: '',
   inStock: true,
@@ -173,6 +189,11 @@ export function MenuManagerView({
     return keys;
   }, [categories, menuItems]);
 
+  const unseededSkus = useMemo(() => {
+    const existingIds = new Set(menuItems.map((i) => i.id));
+    return getUnseededRecognizedSkus(existingIds);
+  }, [menuItems]);
+
   const missingStandardCount = useMemo(() => {
     const existingIds = new Set(menuItems.map((i) => i.id));
     return PALM_METRIC_MENU.filter((item) => !existingIds.has(item.id)).length;
@@ -198,6 +219,7 @@ export function MenuManagerView({
         if (stockFilter === 'outOfStock' && item.inStock) return false;
         if (!q) return true;
         return (
+          item.id.toLowerCase().includes(q) ||
           item.name.toLowerCase().includes(q) ||
           localizedItemName(item).toLowerCase().includes(q) ||
           item.description.toLowerCase().includes(q) ||
@@ -258,11 +280,19 @@ export function MenuManagerView({
 
   const openDuplicateModal = (item: MenuItem) => {
     setEditingItem(null);
+    const existingQty =
+      typeof item.stockQuantity === 'number' && Number.isInteger(item.stockQuantity)
+        ? String(item.stockQuantity)
+        : typeof item.stockCount === 'number' && Number.isInteger(item.stockCount)
+        ? String(item.stockCount)
+        : '';
     setForm({
+      customId: '',
       name: `${item.name} (Copy)`,
       nameAr: item.nameAr ? `${item.nameAr} (نسخة)` : '',
       category: item.category,
       price: String(item.price),
+      stockQuantity: existingQty,
       description: item.description,
       descriptionAr: item.descriptionAr || '',
       inStock: item.inStock,
@@ -284,11 +314,19 @@ export function MenuManagerView({
   const openEditModal = (item: MenuItem) => {
     setLocalCreateOpen(false);
     setEditingItem(item);
+    const existingQty =
+      typeof item.stockQuantity === 'number' && Number.isInteger(item.stockQuantity)
+        ? String(item.stockQuantity)
+        : typeof item.stockCount === 'number' && Number.isInteger(item.stockCount)
+        ? String(item.stockCount)
+        : '';
     setForm({
+      customId: item.id,
       name: item.name,
       nameAr: item.nameAr || '',
       category: item.category,
       price: String(item.price),
+      stockQuantity: existingQty,
       description: item.description,
       descriptionAr: item.descriptionAr || '',
       inStock: item.inStock,
@@ -415,11 +453,47 @@ export function MenuManagerView({
       return;
     }
 
+    const hasStockQtyInput = form.stockQuantity.trim() !== '';
+    const parsedStockQty = hasStockQtyInput ? Number(form.stockQuantity.trim()) : undefined;
+    if (
+      parsedStockQty !== undefined &&
+      (!Number.isFinite(parsedStockQty) ||
+        !Number.isInteger(parsedStockQty) ||
+        parsedStockQty < 0 ||
+        parsedStockQty > VALIDATION_LIMITS.menuItem.stockQuantityMax)
+    ) {
+      setFormError(
+        lang === 'ar'
+          ? `يجب أن تكون كمية المخزون عدداً صحيحاً بين 0 و ${VALIDATION_LIMITS.menuItem.stockQuantityMax}.`
+          : `Stock quantity must be a whole integer between 0 and ${VALIDATION_LIMITS.menuItem.stockQuantityMax}.`
+      );
+      return;
+    }
+
+    if (parsedStockQty === 0 && form.inStock) {
+      setFormError(
+        lang === 'ar'
+          ? 'لا يمكن تفعيل حالة التوفر (متوفر) عندما تكون كمية المخزون 0.'
+          : 'Items with stock quantity = 0 must be marked Out of Stock.'
+      );
+      return;
+    }
+
     setSaving(true);
     try {
       let imageUrl = form.imageUrl.trim();
       let storagePath = form.storagePath;
       const oldStoragePath = editingItem?.storagePath;
+
+      if (imageUrl.toLowerCase().startsWith('data:')) {
+        setFormError(
+          lang === 'ar'
+            ? 'روابط الصور المضمنة (data:) غير مسموح بها. يرجى رفع الصورة أو إدخال رابط مباشر.'
+            : 'Inline data: image URLs are not permitted. Please upload the image or paste a direct URL.'
+        );
+        setSaving(false);
+        return;
+      }
 
       if (imageUrl.length > VALIDATION_LIMITS.menuItem.imageUrlMaxLength) {
         setFormError(
@@ -448,16 +522,34 @@ export function MenuManagerView({
       }
 
       if (editingItem) {
+        const recognizedEntry = getCustomerIdentityASkuEntry(editingItem.id);
+        if (recognizedEntry && trimmedCat !== recognizedEntry.category) {
+          setFormError(
+            lang === 'ar'
+              ? `يجب أن ينتمي الصنف "${editingItem.id}" إلى فئة "${recognizedEntry.category}".`
+              : `SKU "${editingItem.id}" must belong to category "${recognizedEntry.category}".`
+          );
+          setSaving(false);
+          return;
+        }
+
         const path = `menu/${editingItem.id}`;
+        const stockSync = buildAdminStockSyncPatch({
+          existingItem: editingItem as unknown as Record<string, unknown>,
+          nextStockQuantity: parsedStockQty,
+          authorizedInStock: form.inStock,
+          deleteSentinel: deleteField(),
+          updatedAt: serverTimestamp(),
+        });
+
         const updatePayload: Record<string, unknown> = {
           name: trimmedName,
           category: trimmedCat,
           price: Number(numericPrice.toFixed(2)),
           description: trimmedDesc,
-          inStock: form.inStock,
           imageUrl,
           storagePath,
-          updatedAt: serverTimestamp(),
+          ...stockSync.patch,
         };
         if (trimmedNameAr) {
           updatePayload.nameAr = trimmedNameAr;
@@ -503,31 +595,60 @@ export function MenuManagerView({
           await deleteMediaFile(oldStoragePath);
         }
       } else {
-        const path = 'menu';
+        const prepared = prepareMenuItemCreatePayload({
+          customDocumentId: form.customId,
+          existingDocumentIds: menuItems.map((m) => m.id),
+          name: trimmedName,
+          ...(trimmedNameAr ? { nameAr: trimmedNameAr } : {}),
+          category: trimmedCat,
+          price: numericPrice,
+          description: trimmedDesc,
+          ...(trimmedDescAr ? { descriptionAr: trimmedDescAr } : {}),
+          inStock: form.inStock,
+          ...(parsedStockQty !== undefined ? { stockQuantity: parsedStockQty } : {}),
+          imageUrl,
+          storagePath,
+          ...(form.milkMode !== 'auto'
+            ? { allowMilkOption: form.milkMode === 'enabled' }
+            : {}),
+          ...(numericCoconutPrice !== undefined
+            ? { coconutMilkPrice: numericCoconutPrice }
+            : {}),
+          ...(form.tempMode !== 'auto'
+            ? { allowTemperature: form.tempMode === 'enabled' }
+            : {}),
+        });
+
+        const path = prepared.documentId ? `menu/${prepared.documentId}` : 'menu';
         try {
-          await addDoc(collection(db, 'menu'), {
-            name: trimmedName,
-            ...(trimmedNameAr ? { nameAr: trimmedNameAr } : {}),
-            category: trimmedCat,
-            price: Number(numericPrice.toFixed(2)),
-            description: trimmedDesc,
-            ...(trimmedDescAr ? { descriptionAr: trimmedDescAr } : {}),
-            inStock: form.inStock,
-            imageUrl,
-            storagePath,
-            ...(form.milkMode !== 'auto'
-              ? { allowMilkOption: form.milkMode === 'enabled' }
-              : {}),
-            ...(numericCoconutPrice !== undefined
-              ? { coconutMilkPrice: Number(numericCoconutPrice.toFixed(2)) }
-              : {}),
-            ...(form.tempMode !== 'auto'
-              ? { allowTemperature: form.tempMode === 'enabled' }
-              : {}),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
+          if (prepared.documentId) {
+            const targetId = prepared.documentId;
+            await runTransaction(db, async (tx) => {
+              const targetRef = doc(db, 'menu', targetId);
+              const existingSnap = await tx.get(targetRef);
+              if (existingSnap.exists()) {
+                throw new MenuCreateValidationError(
+                  'DUPLICATE_DOCUMENT_ID',
+                  `Menu product "${targetId}" already exists. Edit the existing product instead of overwriting it.`
+                );
+              }
+              tx.set(targetRef, {
+                ...prepared.payload,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            });
+          } else {
+            await addDoc(collection(db, 'menu'), {
+              ...prepared.payload,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
         } catch (err) {
+          if (err instanceof MenuCreateValidationError) {
+            throw err;
+          }
           const code = (err as { code?: string })?.code;
           if (code === 'permission-denied') {
             throw err;
@@ -539,14 +660,18 @@ export function MenuManagerView({
       setMenuFormNeedsRules(false);
       resetAndCloseModal();
     } catch (err) {
+      if (err instanceof MenuCreateValidationError || err instanceof MenuStockSyncError) {
+        setFormError(err.message);
+        return;
+      }
       const code = (err as { code?: string })?.code;
       const msg = err instanceof Error ? err.message : String(err);
       if (code === 'permission-denied' || msg.toLowerCase().includes('insufficient permissions')) {
         setMenuFormNeedsRules(true);
         setFormError(
           lang === 'ar'
-            ? 'تعذر الحفظ لأن قواعد Firestore في مشروع palm-metric-app لم يتم تحديثها بعد لدعم الفئات الجديدة وخيارات الحليب والحرارة.'
-            : 'Save blocked by current Firestore rules in palm-metric-app. Publish the updated rules below to enable custom categories and milk/hot-cold modifiers.'
+            ? 'تعذر الحفظ بسبب قواعد أمان Firestore الحالية في مشروع palm-metric-app. يلزم نشر تحديث القواعد عبر مسار النشر المعتمد.'
+            : 'Save blocked by active Firestore security rules in palm-metric-app. Rules updates must be deployed through the verified repository workflow.'
         );
       } else {
         setFormError(
@@ -564,14 +689,30 @@ export function MenuManagerView({
   };
 
   const handleToggleAvailability = async (item: MenuItem) => {
+    const togglePlan = prepareMenuStockToggleUpdate(item, serverTimestamp());
+    if (!togglePlan.ok) {
+      openEditModal(item);
+      setFormError(lang === 'ar' ? togglePlan.messageAr : togglePlan.messageEn);
+      return;
+    }
+
     setTogglingId(item.id);
     const path = `menu/${item.id}`;
     try {
-      await updateDoc(doc(db, 'menu', item.id), {
-        inStock: !item.inStock,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(doc(db, 'menu', item.id), togglePlan.stockSync.patch);
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (code === 'permission-denied' || msg.toLowerCase().includes('insufficient permissions')) {
+        openEditModal(item);
+        setMenuFormNeedsRules(true);
+        setFormError(
+          lang === 'ar'
+            ? 'تعذر تحديث التوفر بسبب قواعد أمان Firestore أو بيانات الصنف الحالية. يرجى مراجعة الحقول والحفظ.'
+            : 'Availability update was rejected by Firestore rules. Please review the item fields and save.'
+        );
+        return;
+      }
       handleFirestoreError(err, OperationType.UPDATE, path);
     } finally {
       setTogglingId(null);
@@ -671,6 +812,14 @@ export function MenuManagerView({
 
             <div className="text-xs text-[#6B786F] flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <span>{categoryLabel(item.category)}</span>
+              {item.id.startsWith('cotd-') && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span dir="ltr" className="font-mono text-[11px] text-[#39463D]">
+                    {item.id}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span
                 className={
@@ -679,6 +828,15 @@ export function MenuManagerView({
               >
                 {item.inStock ? t.inStock : t.outOfStock}
               </span>
+              {(typeof item.stockQuantity === 'number' || typeof item.stockCount === 'number') && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-[11px] text-[#39463D] tabular-nums">
+                    {t.stockRemainingWord}:{' '}
+                    {typeof item.stockQuantity === 'number' ? item.stockQuantity : item.stockCount}
+                  </span>
+                </>
+              )}
               {customConfig?.enabled ? (
                 <>
                   <span aria-hidden="true">·</span>
@@ -1268,6 +1426,70 @@ export function MenuManagerView({
                 </div>
               </div>
 
+              {/* Document ID / Recognized Unseeded SKU Authoring */}
+              {editingItem ? (
+                <div className="px-3 py-2 rounded-xl border border-[#E1E5E0] bg-[#F9FAF8] flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#4A584F]">SKU / ID</span>
+                  <span dir="ltr" className="font-mono text-[#162019] font-medium">
+                    {editingItem.id}
+                  </span>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <label htmlFor="menu-custom-id" className="block text-xs font-medium text-[#39463D]">
+                    {t.customSkuIdLabel}
+                  </label>
+                  <input
+                    id="menu-custom-id"
+                    type="text"
+                    dir="ltr"
+                    maxLength={128}
+                    value={form.customId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const skuEntry = getCustomerIdentityASkuEntry(nextId);
+                      setForm((f) => ({
+                        ...f,
+                        customId: nextId,
+                        ...(skuEntry ? { category: skuEntry.category } : {}),
+                      }));
+                    }}
+                    placeholder={t.customSkuIdPlaceholder}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E1E5E0] bg-white font-mono text-xs text-[#162019] focus:outline-none focus:border-[#2C4435]"
+                  />
+                  {unseededSkus.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span className="text-[11px] text-[#6B786F]">{t.unseededSkusHint}</span>
+                      {unseededSkus.map((sku) => (
+                        <button
+                          key={sku.id}
+                          type="button"
+                          onClick={() =>
+                            setForm((f) => ({
+                              ...f,
+                              customId: sku.id,
+                              category: sku.category,
+                            }))
+                          }
+                          className={`px-2 py-0.5 rounded-lg border font-mono text-[11px] transition-colors cursor-pointer ${
+                            form.customId.trim() === sku.id
+                              ? 'border-[#2C4435] bg-[#2C4435] text-white'
+                              : 'border-[#CBD4CD] bg-[#F5F6F4] text-[#2C4435] hover:bg-[#E8EFEA]'
+                          }`}
+                        >
+                          {sku.id}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {getCustomerIdentityASkuEntry(form.customId) && (
+                    <p className="text-[11px] text-[#4A6B56]">
+                      {t.cotdAuthoritativeHint}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
                   <label htmlFor="menu-name" className="block text-xs font-medium text-[#39463D]">
@@ -1342,26 +1564,50 @@ export function MenuManagerView({
                   />
                 </div>
 
-                <div className="pb-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setForm((f) => ({ ...f, inStock: !f.inStock }))}
-                    className="inline-flex items-center gap-3 text-sm font-medium text-[#162019] cursor-pointer"
+                <div className="space-y-1.5">
+                  <label htmlFor="menu-stock-qty" className="block text-xs font-medium text-[#39463D]">
+                    {t.stockQuantityLabel}
+                  </label>
+                  <input
+                    id="menu-stock-qty"
+                    type="number"
+                    step="1"
+                    min="0"
+                    max={VALIDATION_LIMITS.menuItem.stockQuantityMax}
+                    value={form.stockQuantity}
+                    onChange={(e) => {
+                      const nextQty = e.target.value;
+                      setForm((f) => ({
+                        ...f,
+                        stockQuantity: nextQty,
+                        ...(nextQty.trim() === '0' ? { inStock: false } : {}),
+                      }));
+                    }}
+                    placeholder={t.stockQuantityPlaceholder}
+                    className="w-full px-3 py-2 rounded-xl border border-[#E1E5E0] bg-white text-sm font-mono tabular-nums text-[#162019] focus:outline-none focus:border-[#2C4435]"
+                  />
+                </div>
+              </div>
+
+              <div className="pb-1">
+                <button
+                  type="button"
+                  onClick={() => setForm((f) => ({ ...f, inStock: !f.inStock }))}
+                  className="inline-flex items-center gap-3 text-sm font-medium text-[#162019] cursor-pointer"
+                >
+                  <span
+                    className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                      form.inStock ? 'bg-[#2C4435]' : 'bg-[#C7CEC9]'
+                    }`}
                   >
                     <span
-                      className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center ${
-                        form.inStock ? 'bg-[#2C4435]' : 'bg-[#C7CEC9]'
+                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                        form.inStock ? 'translate-x-4 rtl:-translate-x-4' : 'translate-x-0'
                       }`}
-                    >
-                      <span
-                        className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                          form.inStock ? 'translate-x-4 rtl:-translate-x-4' : 'translate-x-0'
-                        }`}
-                      />
-                    </span>
-                    <span>{form.inStock ? t.inStockVisible : t.outOfStock}</span>
-                  </button>
-                </div>
+                    />
+                  </span>
+                  <span>{form.inStock ? t.inStockVisible : t.outOfStock}</span>
+                </button>
               </div>
 
               {/* Per-item Milk & Hot/Cold Modifiers */}
