@@ -7,7 +7,7 @@ on:
     paths:
       - 'firestore.unified.candidate.rules'
       - 'firebase.emulator.qa.json'
-      - 'scripts/emulator/**'
+      - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/admin-candidate-rules-qa.yml'
@@ -38,14 +38,17 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
 
+      - name: Reconcile npm lockfile metadata
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+
       - name: Install locked Admin app dependencies
-        run: npm ci --legacy-peer-deps --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Verify isolated emulator target and record candidate baseline
         shell: bash
