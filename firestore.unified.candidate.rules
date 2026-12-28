@@ -533,10 +533,11 @@ service cloud.firestore {
     }
 
     function isValidOrderRequestAdminUpdate(requestId, data, prev) {
-      return prev.status is string
-        && data.status is string
-        && isAllowedRequestStatusTransition(prev.status, data.status)
-        && isValidOrderRequestAdminUpdateAfterTransition(requestId, data, prev);
+      return prev.status is string && data.status is string
+        ? (isAllowedRequestStatusTransition(prev.status, data.status)
+            ? isValidOrderRequestAdminUpdateAfterTransition(requestId, data, prev)
+            : false)
+        : false;
     }
 
     // Official Orders (all items [0..4] key-allowlisted and bound to post-promotion verifiedItems under 1,000 CEL limit)
@@ -652,18 +653,19 @@ service cloud.firestore {
     function isValidOrderUpdate(data) {
       let e = existing();
       let d = data;
-      return e.status is string
-        && d.status is string
-        && isAllowedOrderStatusTransition(e.status, d.status)
-        && d.orderNumber == e.orderNumber
-        && d.customerUid == e.customerUid
-        && d.customerName == e.customerName
-        && d.customerContact == e.customerContact
-        && d.items == e.items
-        && d.totalBill == e.totalBill
-        && d.createdAt == e.createdAt
-        && d.updatedAt == request.time
-        && (d.status != 'Cancelled' || isValidOrderCancellationFields(d));
+      return e.status is string && d.status is string
+        ? (isAllowedOrderStatusTransition(e.status, d.status)
+            ? d.orderNumber == e.orderNumber
+              && d.customerUid == e.customerUid
+              && d.customerName == e.customerName
+              && d.customerContact == e.customerContact
+              && d.items == e.items
+              && d.totalBill == e.totalBill
+              && d.createdAt == e.createdAt
+              && d.updatedAt == request.time
+              && (d.status != 'Cancelled' || isValidOrderCancellationFields(d))
+            : false)
+        : false;
     }
 
     function isValidOrderAuditLog(data, orderId, logId) {
@@ -833,16 +835,19 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(itemId)
-        && resource != null
-        && isAdmin()
-        && isValidMenuItem(incoming())
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'nameAr', 'category', 'price', 'description', 'descriptionAr',
-          'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount',
-          'imageUrl', 'storagePath', 'allowMilkOption', 'coconutMilkPrice', 'allowTemperature', 'updatedAt'
-        ]);
+        ? (resource != null
+            ? (isAdmin()
+                ? (isValidMenuItem(incoming())
+                    && incoming().createdAt == existing().createdAt
+                    && incoming().updatedAt == request.time
+                    && incoming().diff(existing()).affectedKeys().hasOnly([
+                      'name', 'nameAr', 'category', 'price', 'description', 'descriptionAr',
+                      'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount',
+                      'imageUrl', 'storagePath', 'allowMilkOption', 'coconutMilkPrice', 'allowTemperature', 'updatedAt'
+                    ]))
+                : false)
+            : false)
+        : false;
       allow delete: if isValidId(itemId) && isAdmin();
     }
 
@@ -909,13 +914,17 @@ service cloud.firestore {
         ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in resource.data ? resource.data.customerUid == request.auth.uid : false)))
         : false;
       allow create: if resource == null && isValidId(requestId) && isSignedIn() && isValidOrderRequestCreate(incoming(), requestId);
-      allow update: if isValidId(requestId) && resource != null && isAdmin() && isValidOrderRequestAdminUpdate(requestId, incoming(), existing());
+      allow update: if isValidId(requestId)
+        ? (resource != null ? (isAdmin() ? isValidOrderRequestAdminUpdate(requestId, incoming(), existing()) : false) : false)
+        : false;
       allow delete: if false;
 
       // 7. /orderRequests/{requestId}/auditLogs/{logId}
       match /auditLogs/{logId} {
         allow get, list: if isValidId(requestId) && isAdmin();
-        allow create: if resource == null && isValidId(requestId) && isValidId(logId) && isAdmin() && incoming().requestId == requestId && isValidOrderRequestAuditLog(incoming());
+        allow create: if resource == null
+          ? (isValidId(requestId) ? (isValidId(logId) ? (isAdmin() ? (incoming().requestId == requestId && isValidOrderRequestAuditLog(incoming())) : false) : false) : false)
+          : false;
         allow update, delete: if false;
       }
     }
@@ -924,7 +933,9 @@ service cloud.firestore {
     match /orderRequestAuditLogs/{auditId} {
       allow get: if isValidId(auditId) && isAdmin();
       allow list: if isAdmin();
-      allow create: if resource == null && isValidId(auditId) && isAdmin() && isValidOrderRequestAuditLog(incoming());
+      allow create: if resource == null
+        ? (isValidId(auditId) ? (isAdmin() ? isValidOrderRequestAuditLog(incoming()) : false) : false)
+        : false;
       allow update, delete: if false;
     }
 
@@ -936,28 +947,34 @@ service cloud.firestore {
       allow list: if isSignedIn()
         ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in resource.data ? resource.data.customerUid == request.auth.uid : false)))
         : false;
-      allow create: if resource == null && isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate(orderId, incoming());
-      allow update: if isValidId(orderId) && resource != null && isAdmin() && isValidOrderUpdate(incoming()) && (
-        (
-          incoming().status != 'Cancelled'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-        ) || (
-          incoming().status == 'Cancelled'
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'status', 'cancelledBy', 'cancelledByEmail', 'cancelledAt',
-            'cancellationReason', 'stockRestored', 'reconciliationStatus', 'updatedAt'
-          ])
-          && existsAfter(/databases/$(database)/documents/inventoryReconciliations/$(orderId))
-          && getAfter(/databases/$(database)/documents/inventoryReconciliations/$(orderId)).data.orderId == orderId
-          && getAfter(/databases/$(database)/documents/inventoryReconciliations/$(orderId)).data.status == incoming().reconciliationStatus
-        )
-      );
+      allow create: if resource == null
+        ? (isValidId(orderId) ? (isAdmin() ? isValidPromotedOrderCreate(orderId, incoming()) : false) : false)
+        : false;
+      allow update: if isValidId(orderId)
+        ? (resource != null
+            ? (isAdmin()
+                ? (isValidOrderUpdate(incoming())
+                    ? (incoming().status == 'Cancelled'
+                        ? (incoming().diff(existing()).affectedKeys().hasOnly([
+                            'status', 'cancelledBy', 'cancelledByEmail', 'cancelledAt',
+                            'cancellationReason', 'stockRestored', 'reconciliationStatus', 'updatedAt'
+                          ])
+                          && existsAfter(/databases/$(database)/documents/inventoryReconciliations/$(orderId))
+                          && getAfter(/databases/$(database)/documents/inventoryReconciliations/$(orderId)).data.orderId == orderId
+                          && getAfter(/databases/$(database)/documents/inventoryReconciliations/$(orderId)).data.status == incoming().reconciliationStatus)
+                        : incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                    : false)
+                : false)
+            : false)
+        : false;
       allow delete: if false;
 
       // 9b. /orders/{orderId}/auditLogs/{logId}
       match /auditLogs/{logId} {
         allow get, list: if isValidId(orderId) ? isAdmin() : false;
-        allow create: if resource == null && isValidId(orderId) && isValidId(logId) && isAdmin() && isValidOrderAuditLog(incoming(), orderId, logId);
+        allow create: if resource == null
+          ? (isValidId(orderId) ? (isValidId(logId) ? (isAdmin() ? isValidOrderAuditLog(incoming(), orderId, logId) : false) : false) : false)
+          : false;
         allow update, delete: if false;
       }
     }
@@ -966,7 +983,9 @@ service cloud.firestore {
     match /orderNumbers/{orderNumber} {
       allow get: if isValidId(orderNumber) ? isAdmin() : false;
       allow list: if isAdmin();
-      allow create: if resource == null && isValidId(orderNumber) && isAdmin() && isValidOrderNumberClaim(incoming(), orderNumber);
+      allow create: if resource == null
+        ? (isValidId(orderNumber) ? (isAdmin() ? isValidOrderNumberClaim(incoming(), orderNumber) : false) : false)
+        : false;
       allow update, delete: if false;
     }
 
