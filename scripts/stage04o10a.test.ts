@@ -846,7 +846,7 @@ test('13. Stage 04O.10A [STATIC/CEL-SIM]: Candidate rules enforce all-item & all
   );
   assert.ok(
     candidateRules.includes(
-      "allow get: if isValidId(requestId) && isSignedIn() && (\n        isAdmin() || ('customerUid' in existing() && existing().customerUid == request.auth.uid)"
+      "allow get: if isValidId(requestId) && isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
     )
   );
   assert.ok(
