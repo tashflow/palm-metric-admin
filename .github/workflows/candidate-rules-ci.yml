@@ -7,7 +7,7 @@ on:
     paths:
       - "firestore.unified.candidate.rules"
       - "firebase.emulator.qa.json"
-      - "scripts/emulator/**"
+      - "scripts/**"
       - "src/lib/orderRequests.ts"
       - "package.json"
       - "tsconfig.json"
@@ -54,6 +54,9 @@ jobs:
 
       - name: TypeScript check
         run: npm run lint
+
+      - name: Production bundle build (no deployment)
+        run: npm run build
 
       - name: Unit tests
         run: npm test
