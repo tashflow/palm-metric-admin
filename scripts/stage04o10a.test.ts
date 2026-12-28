@@ -892,8 +892,8 @@ test('13. Stage 04O.10A [STATIC/CEL-SIM]: Candidate rules enforce all-item & all
   const reqItemBlock =
     candidateRules.match(/function isValidOrderRequestItem\(item, allowedKeys\) \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(reqItemBlock.includes('item.keys().hasOnly(allowedKeys)'));
-  assert.ok(reqItemBlock.includes("let sp = item.get('specialInstructions', '');"));
-  assert.ok(reqItemBlock.includes('sp is string && sp.size() <= 160'));
+  assert.ok(reqItemBlock.includes("item.get('specialInstructions', '') is string"));
+  assert.ok(reqItemBlock.includes("item.get('specialInstructions', '').size() <= 160"));
 
   // Simulate the exact candidate CEL predicates for OrderRequest items + selectedCustomizations
   const ALLOWED_ITEM_KEYS = new Set([
