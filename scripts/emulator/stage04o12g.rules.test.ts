@@ -1698,7 +1698,7 @@ test('D14: Five-item promotion from pre-verified request isolates promotion-time
       verifiedPricing: pricing,
       verifiedItems,
       verifiedBy: DIRECTORY_ADMIN_UID,
-      verifiedAt: Timestamp.now(),
+      verifiedAt: new Date(),
     });
   });
 
