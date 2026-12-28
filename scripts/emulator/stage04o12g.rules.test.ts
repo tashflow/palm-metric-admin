@@ -1639,6 +1639,116 @@ test('D13: One-item promotion batch with zero selectedCustomizations isolates ne
   observedEmulatorFindings.d12FiveItemZeroCustomizationPromotion = 'PASSED';
 });
 
+
+test('D14: Five-item promotion from pre-verified request isolates promotion-time validation budget', async () => {
+  const custUid = 'anon_d14_verified_cust';
+  const dbCust = anonCustomerDb(custUid);
+  const dbAdmin = directoryAdminDb();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const root = asDb(ctx.firestore());
+    await setDoc(doc(root, 'admins', DIRECTORY_ADMIN_UID), {
+      email: 'directory.admin@qa.example.com',
+      displayName: 'Directory Admin',
+      enabled: true,
+      isAdmin: true,
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  const requestItems = Array.from({ length: 5 }, (_, idx) => ({
+    itemId: `d14_item_${idx}`,
+    name: `Menu Item ${idx}`,
+    quantity: idx === 0 ? 50 : 1,
+    specialInstructions: idx === 0 ? 'x'.repeat(160) : '',
+    selectedCustomizations: [],
+  }));
+  const verifiedItems = requestItems.map((item) => ({
+    itemId: item.itemId,
+    name: item.name,
+    price: 20,
+    basePrice: 12,
+    customizationTotal: 0,
+    lineTotal: 20 * item.quantity,
+    quantity: item.quantity,
+    inStockVerified: true,
+    ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
+    selectedCustomizations: [],
+  }));
+  const reqId = 'req_d14_five_preverified';
+  const ordId = `ord_${reqId}`;
+  const orderNumber = 'PM-900014';
+  const pricing = {
+    ...baseVerifiedPricing(),
+    subtotalHalalas: 100000,
+    totalHalalas: 100000,
+    subtotalSar: 1000,
+    totalSar: 1000,
+    totalBillSar: 1000,
+    clientSubmittedTotalSar: 1000,
+  };
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(asDb(ctx.firestore()), 'orderRequests', reqId), {
+      ...baseOrderRequestPayload(reqId, custUid, {
+        notes: 'n'.repeat(220),
+        items: requestItems,
+      }),
+      status: 'verified',
+      reviewStatus: 'verified',
+      verifiedTotalSar: 1000,
+      verifiedPricing: pricing,
+      verifiedItems,
+      verifiedBy: DIRECTORY_ADMIN_UID,
+      verifiedAt: Timestamp.now(),
+    });
+  });
+
+  const promotion = writeBatch(dbAdmin);
+  promotion.update(doc(dbAdmin, 'orderRequests', reqId), {
+    status: 'order_created',
+    reviewStatus: 'approved',
+    reviewedBy: DIRECTORY_ADMIN_UID,
+    reviewedAt: serverTimestamp(),
+    approvedOrderId: ordId,
+    approvedOrderNumber: orderNumber,
+    approvedBy: DIRECTORY_ADMIN_UID,
+    approvedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  promotion.set(doc(dbAdmin, 'orders', ordId), {
+    orderNumber,
+    customerUid: custUid,
+    customerName: 'Layla QA',
+    customerContact: '0501234567',
+    notes: 'n'.repeat(220),
+    items: verifiedItems.map((item) => ({
+      itemId: item.itemId,
+      name: item.name,
+      price: item.price,
+      basePrice: item.basePrice,
+      customizationTotal: item.customizationTotal,
+      quantity: item.quantity,
+      ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
+      selectedCustomizations: item.selectedCustomizations,
+    })),
+    totalBill: 1000,
+    status: 'Pending',
+    sourceRequestId: reqId,
+    approvedBy: DIRECTORY_ADMIN_UID,
+    approvedAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  promotion.set(doc(dbAdmin, 'orderNumbers', orderNumber), {
+    orderNumber,
+    orderId: ordId,
+    requestId: reqId,
+    customerUid: custUid,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(promotion.commit());
+  observedEmulatorFindings.d14FiveItemPreverifiedPromotion = 'PASSED';
+});
+
 test('E: Rules limits stress check — 5-item OrderRequest with 8 selectedCustomizations + promotion batch + 6-item/nested-key/161-221-note rejections', async () => {
   const custUid = 'anon_stress_cust';
   const dbCust = anonCustomerDb(custUid);
