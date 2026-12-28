@@ -1,0 +1,67 @@
+name: Candidate Rules CI (Branch Only)
+
+on:
+  push:
+    branches:
+      - "fix/stage04o-mobile-and-rules-2026-12-28"
+    paths:
+      - "firestore.unified.candidate.rules"
+      - "firebase.emulator.qa.json"
+      - "scripts/emulator/**"
+      - "src/lib/orderRequests.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/candidate-rules-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-rules-ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  candidate-rules:
+    name: Typecheck, unit tests, Firestore Emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: true
+      QA_PROJECT_ID: demo-palm-metric-qa
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Java 21
+        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Firestore Rules Emulator tests
+        run: npx --yes firebase-tools@15.39.0 --config firebase.emulator.qa.json emulators:exec --only firestore --project demo-palm-metric-qa "npx tsx --test scripts/emulator/stage04o12g.rules.test.ts"
+
+      - name: Upload emulator artifacts if present
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-rules-ci-${{ github.run_id }}
+          path: qa-artifacts/
+          if-no-files-found: ignore
+          retention-days: 14
