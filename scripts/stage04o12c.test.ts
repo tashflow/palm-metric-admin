@@ -239,7 +239,7 @@ test('04. B-01 [STATIC]: Candidate rules harden verifiedPricing, verifiedItems, 
   assert.ok(trailEntryBlock.includes('entry.actorUid == request.auth.uid'));
 
   // Admin update rule: pinned reviewStatus, actor attribution, email bounds, mutual exclusion
-  const adminUpdateBlock = rules.match(/function isValidOrderRequestAdminUpdate\(requestId, data, prev\) \{[\s\S]*?\n    \}/)?.[0] || '';
+  const adminUpdateBlock = rules.match(/function isValidOrderRequestAdminUpdateAfterTransition\(requestId, data, prev\) \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(adminUpdateBlock.includes("data.status == 'reviewing' && data.reviewStatus == 'in_review'"));
   assert.ok(adminUpdateBlock.includes("data.status == 'verified' && data.reviewStatus == 'verified'"));
   assert.ok(adminUpdateBlock.includes("data.status == 'rejected' && data.reviewStatus == 'rejected'"));
@@ -378,7 +378,7 @@ test('07. D-01: Terminal order states (Cancelled, Completed) cannot transition o
   assert.ok(transitionBlock.includes('nextStatus != prevStatus'));
 
   const orderUpdateBlock = rules.match(/function isValidOrderUpdate\(data\) \{[\s\S]*?\n    \}/)?.[0] || '';
-  assert.ok(orderUpdateBlock.includes('isAllowedOrderStatusTransition(existing().status, data.status)'));
+  assert.ok(orderUpdateBlock.includes('isAllowedOrderStatusTransition(e.status, d.status)'));
 
   const ordersMatch = rules.match(/match \/orders\/\{orderId\} \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(ordersMatch.includes('allow delete: if false;'));
