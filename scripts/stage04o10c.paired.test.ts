@@ -830,12 +830,12 @@ test('07. Paired [LIMITS/TRACKING]: 5 items x 8 customizations pass; 6 items / 9
   assert.ok(rules.includes('sz >= 0 && sz <= 8'));
   assert.ok(
     rules.includes(
-      "match /orderRequests/{requestId} {\n      allow get: if isValidId(requestId) && isSignedIn() && (\n        isAdmin() || ('customerUid' in existing() && existing().customerUid == request.auth.uid)"
+      "match /orderRequests/{requestId} {\n      allow get: if isValidId(requestId) && isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
     )
   );
   assert.ok(
     rules.includes(
-      "allow list: if isSignedIn() && (\n        isAdmin() || ('customerUid' in resource.data && resource.data.customerUid == request.auth.uid)"
+      "allow list: if isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in resource.data && resource.data.customerUid == request.auth.uid)"
     )
   );
   assert.ok(
