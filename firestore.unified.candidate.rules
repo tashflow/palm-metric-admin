@@ -514,6 +514,7 @@ service cloud.firestore {
         && data.get('idempotencyKey', null) == prev.get('idempotencyKey', null)
         && data.get('payloadHash', null) == prev.get('payloadHash', null)
         && data.get('createdAt', null) == prev.get('createdAt', null)
+        && (data.status == 'verified' ? data.verifiedTotalSar == data.verifiedPricing.totalSar : data.get('verifiedTotalSar', null) == prev.get('verifiedTotalSar', null))
         && (!('reviewedBy' in data) || ('reviewedBy' in prev && data.reviewedBy == prev.reviewedBy && data.reviewedAt == prev.reviewedAt) || (data.reviewedBy == request.auth.uid && data.reviewedAt == request.time))
         && (!('verifiedBy' in data) || ('verifiedBy' in prev && data.verifiedBy == prev.verifiedBy && data.verifiedAt == prev.verifiedAt) || (data.verifiedBy == request.auth.uid && data.verifiedAt == request.time))
         && ((!('auditTrail' in data) && !('auditTrail' in prev)) || ('auditTrail' in prev && 'auditTrail' in data && data.auditTrail == prev.auditTrail) || areValidAuditTrailUpdate(data, prev, requestId))
@@ -847,7 +848,7 @@ service cloud.firestore {
     // 1. /menu/{itemId}
     match /menu/{itemId} {
       allow get: if isValidId(itemId)
-        ? (isAdmin() ? true : (resource == null ? true : ('inStock' in existing() ? existing().inStock == true : false)))
+        ? (isAdmin() ? true : (resource == null ? false : ('inStock' in existing() ? existing().inStock == true : false)))
         : false;
       allow list: if isAdmin() ? true : (resource == null ? false : ('inStock' in resource.data ? resource.data.inStock == true : false));
       allow create: if isValidId(itemId)
