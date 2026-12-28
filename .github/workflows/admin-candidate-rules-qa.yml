@@ -1,0 +1,93 @@
+name: Admin Candidate Firestore Rules Emulator QA
+
+on:
+  push:
+    branches:
+      - fix/stage04o-mobile-and-rules-2026-12-28
+    paths:
+      - 'firestore.unified.candidate.rules'
+      - 'firebase.emulator.qa.json'
+      - 'scripts/emulator/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/admin-candidate-rules-qa.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admin-candidate-rules-qa
+  cancel-in-progress: false
+
+jobs:
+  firestore-rules-emulator:
+    name: Admin Candidate Rules — Emulator Only
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      QA_PROJECT_ID: demo-palm-metric-qa
+      QA_REPORT_DIR: qa-artifacts
+    steps:
+      - name: Checkout branch commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Java 21
+        uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install locked Admin app dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify isolated emulator target and record candidate baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s firestore.unified.candidate.rules
+          test -f scripts/emulator/stage04o12g.rules.test.ts
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const cfg = JSON.parse(fs.readFileSync('firebase.emulator.qa.json', 'utf8'));
+          if (cfg?.firestore?.rules !== 'firestore.unified.candidate.rules') {
+            throw new Error('QA config must target firestore.unified.candidate.rules');
+          }
+          if (cfg?.emulators?.firestore?.host !== '127.0.0.1' ||
+              cfg?.emulators?.firestore?.port !== 8089) {
+            throw new Error('Unexpected Firestore emulator host/port');
+          }
+          console.log('Verified isolated Firestore emulator target: 127.0.0.1:8089');
+          NODE
+          sha256sum firestore.unified.candidate.rules | tee qa-rules-baseline.txt
+          wc -c firestore.unified.candidate.rules | tee -a qa-rules-baseline.txt
+          git rev-parse HEAD | tee -a qa-rules-baseline.txt
+          mkdir -p "${QA_REPORT_DIR}"
+
+      - name: Run Admin candidate Rules Emulator suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx --yes firebase-tools@15.39.0 emulators:exec \
+            --config firebase.emulator.qa.json \
+            --project "${QA_PROJECT_ID}" \
+            --only firestore \
+            "npx tsx --test scripts/emulator/stage04o12g.rules.test.ts" \
+            2>&1 | tee "${QA_REPORT_DIR}/admin-rules-emulator.log"
+
+      - name: Upload QA evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: admin-candidate-rules-emulator-qa
+          path: |
+            qa-artifacts/
+            qa-rules-baseline.txt
+          if-no-files-found: warn
+          retention-days: 14
