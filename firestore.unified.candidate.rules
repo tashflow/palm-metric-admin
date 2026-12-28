@@ -1027,3 +1027,5 @@ service cloud.firestore {
     }
   }
 }
+
+// CI trigger marker: isolated candidate Rules QA only; no Production deployment.
