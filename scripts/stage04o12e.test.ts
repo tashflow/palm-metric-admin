@@ -156,7 +156,7 @@ test('01. REM-12E-01: Admin src/ performs zero /reports reads or writes and cand
   const rules = readWorkspaceFile('firestore.unified.candidate.rules');
   const reportsBlock = rules.match(/match \/reports\/\{reportId\} \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(reportsBlock.includes('allow create, update: if false;'));
-  assert.ok(reportsBlock.includes('allow get: if isValidId(reportId) && isAdmin();'));
+  assert.ok(reportsBlock.includes('allow get: if isValidId(reportId) ? isAdmin() : false;'));
   assert.ok(reportsBlock.includes('allow list: if isAdmin();'));
   assert.ok(reportsBlock.includes('allow delete: if isValidId(reportId) && isAdmin();'));
   assert.equal(rules.includes('function isValidReportCreate'), false);
