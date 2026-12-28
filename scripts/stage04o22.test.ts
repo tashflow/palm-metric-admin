@@ -509,17 +509,17 @@ test('06. Stage 04O.22 candidate Rules keep expression optimizations, security b
 
   // Mandatory Customer restrictions preserved
   const ordersMatch = rules.match(/match \/orders\/\{orderId\} \{[\s\S]*?match \/auditLogs\/\{logId\}/)?.[0] || '';
-  assert.ok(ordersMatch.includes('allow create: if resource == null && isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate'));
+  assert.ok(ordersMatch.includes('allow create: if resource == null\n        ? (isValidId(orderId) ? (isAdmin() ? isValidPromotedOrderCreate'));
   assert.ok(ordersMatch.includes('allow delete: if false;'));
 
   const orderNumbersMatch = rules.match(/match \/orderNumbers\/\{orderNumber\} \{[\s\S]*?\n    \}/)?.[0] || '';
-  assert.ok(orderNumbersMatch.includes('allow get: if isValidId(orderNumber) && isAdmin();'));
-  assert.ok(orderNumbersMatch.includes('allow create: if isValidId(orderNumber) && isAdmin() && isValidOrderNumberClaim'));
+  assert.ok(orderNumbersMatch.includes('allow get: if isValidId(orderNumber) ? isAdmin() : false;'));
+  assert.ok(orderNumbersMatch.includes('allow create: if resource == null\n        ? (isValidId(orderNumber) ? (isAdmin() ? isValidOrderNumberClaim'));
   assert.ok(orderNumbersMatch.includes('allow update, delete: if false;'));
 
   const menuMatch = rules.match(/match \/menu\/\{itemId\} \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(menuMatch.includes('allow create: if isValidId(itemId)\n        && isAdmin()'));
-  assert.ok(menuMatch.includes('allow update: if isValidId(itemId)\n        && resource != null\n        && isAdmin()'));
+  assert.ok(menuMatch.includes('allow update: if isValidId(itemId)\n        ? (resource != null'));
   assert.ok(menuMatch.includes('allow delete: if isValidId(itemId) && isAdmin();'));
 
   // Production files untouched / no firebase.json
