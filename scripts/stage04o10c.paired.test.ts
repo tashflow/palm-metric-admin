@@ -830,17 +830,20 @@ test('07. Paired [LIMITS/TRACKING]: 5 items x 8 customizations pass; 6 items / 9
   assert.ok(rules.includes('sz >= 0 && sz <= 8'));
   assert.ok(
     rules.includes(
-      "match /orderRequests/{requestId} {\n      allow get: if isValidId(requestId) && isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
+      "match /orderRequests/{requestId} {\n      allow get: if isValidId(requestId)
+        ? (isSignedIn() ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in existing() ? existing().customerUid == request.auth.uid : false))) : false)\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
     )
   );
   assert.ok(
     rules.includes(
-      "allow list: if isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in resource.data && resource.data.customerUid == request.auth.uid)"
+      "allow list: if isSignedIn()
+        ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in resource.data ? resource.data.customerUid == request.auth.uid : false)))\n        isAdmin() || (resource != null && 'customerUid' in resource.data && resource.data.customerUid == request.auth.uid)"
     )
   );
   assert.ok(
     rules.includes(
-      "match /orders/{orderId} {\n      allow get: if isValidId(orderId) && isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
+      "match /orders/{orderId} {\n      allow get: if isValidId(orderId)
+        ? (isSignedIn() ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in existing() ? existing().customerUid == request.auth.uid : false))) : false)\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
     )
   );
   assert.ok(
