@@ -150,6 +150,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMenuStockUpdate(data, prev) {
+      return data.diff(prev).affectedKeys().hasOnly([
+          'inStock', 'isAvailable', 'available', 'outOfStock',
+          'stockStatus', 'stockQuantity', 'stockCount', 'updatedAt'
+        ])
+        && data.createdAt == prev.createdAt
+        && data.updatedAt == request.time
+        && (data.inStock is bool ? true : false)
+        && (!('isAvailable' in data) ? true : (data.isAvailable is bool ? data.isAvailable == data.inStock : false))
+        && (!('available' in data) ? true : (data.available is bool ? data.available == data.inStock : false))
+        && (!('outOfStock' in data) ? true : (data.outOfStock is bool ? data.outOfStock != data.inStock : false))
+        && (!('stockQuantity' in data) ? true : (data.stockQuantity is int ? (data.stockQuantity >= 0 && data.stockQuantity <= 100000 && (data.stockQuantity > 0 || data.inStock == false)) : false))
+        && (!('stockCount' in data) ? true : (data.stockCount is int ? (data.stockCount >= 0 && data.stockCount <= 100000 && (data.stockCount > 0 || data.inStock == false)) : false))
+        && (!('stockQuantity' in data) || !('stockCount' in data) || data.stockQuantity == data.stockCount)
+        && (!('stockStatus' in data) ? true : (
+          data.stockStatus is string
+            ? (data.stockStatus.size() <= 40
+                && data.stockStatus.lower() in ['in_stock', 'instock', 'available', 'out_of_stock', 'outofstock', 'unavailable', 'sold_out', 'soldout', 'disabled']
+                && (!(data.stockStatus.lower() in ['out_of_stock', 'outofstock', 'unavailable', 'sold_out', 'soldout', 'disabled']) || data.inStock == false)
+                && (!(data.stockStatus.lower() in ['in_stock', 'instock', 'available']) || data.inStock == true))
+            : false
+        ));
+    }
+
     function isValidCategory(data) {
       return data.keys().hasAll(['key', 'nameEn', 'nameAr', 'sortOrder', 'isActive', 'allowMilkOption', 'allowTemperature', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['key', 'nameEn', 'nameAr', 'sortOrder', 'isActive', 'allowMilkOption', 'allowTemperature', 'createdAt', 'updatedAt'])
@@ -841,14 +865,18 @@ service cloud.firestore {
       allow update: if isValidId(itemId)
         ? (resource != null
             ? (isAdmin()
-                ? (isValidMenuItem(incoming())
-                    && incoming().createdAt == existing().createdAt
-                    && incoming().updatedAt == request.time
-                    && incoming().diff(existing()).affectedKeys().hasOnly([
-                      'name', 'nameAr', 'category', 'price', 'description', 'descriptionAr',
-                      'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount',
-                      'imageUrl', 'storagePath', 'allowMilkOption', 'coconutMilkPrice', 'allowTemperature', 'updatedAt'
-                    ]))
+                ? (incoming().diff(existing()).affectedKeys().hasOnly([
+                    'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount', 'updatedAt'
+                  ])
+                    ? isValidMenuStockUpdate(incoming(), existing())
+                    : (isValidMenuItem(incoming())
+                        && incoming().createdAt == existing().createdAt
+                        && incoming().updatedAt == request.time
+                        && incoming().diff(existing()).affectedKeys().hasOnly([
+                          'name', 'nameAr', 'category', 'price', 'description', 'descriptionAr',
+                          'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount',
+                          'imageUrl', 'storagePath', 'allowMilkOption', 'coconutMilkPrice', 'allowTemperature', 'updatedAt'
+                        ])))
                 : false)
             : false)
         : false;
