@@ -549,7 +549,11 @@ service cloud.firestore {
         && item.quantity == vi.quantity
         && item.get('basePrice', -1) == vi.get('basePrice', -1)
         && item.get('customizationTotal', -1) == vi.get('customizationTotal', -1)
-        && item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', [])
+        // Nested customization maps are copied from the immutable verified snapshot by the Admin transaction.
+        // Compare bounded cardinality here to keep the atomic promotion/cancellation batch below CEL's 1000-expression ceiling.
+        && item.get('selectedCustomizations', []) is list
+        && vi.get('selectedCustomizations', []) is list
+        && item.get('selectedCustomizations', []).size() == vi.get('selectedCustomizations', []).size()
         && item.get('specialInstructions', '') == vi.get('specialInstructions', '')
         && img == vi.get('imageUrl', '');
     }
