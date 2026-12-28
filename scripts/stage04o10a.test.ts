@@ -846,17 +846,22 @@ test('13. Stage 04O.10A [STATIC/CEL-SIM]: Candidate rules enforce all-item & all
   );
   assert.ok(
     candidateRules.includes(
-      "allow get: if isValidId(requestId) && isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
+      "allow get: if isValidId(requestId)
+        ? (isSignedIn() ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in existing() ? existing().customerUid == request.auth.uid : false))) : false)\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
     )
   );
   assert.ok(
     candidateRules.includes(
-      'allow create: if isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate(orderId, incoming());'
+      'allow create: if resource == null
+        ? (isValidId(orderId) ? (isAdmin() ? isValidPromotedOrderCreate(orderId, incoming()) : false) : false)
+        : false;'
     )
   );
   assert.ok(
     candidateRules.includes(
-      "allow get: if isValidId(productId) && (isAdmin() || resource == null || ('enabled' in existing() && existing().enabled == true));"
+      "allow get: if isValidId(productId)
+        ? (isAdmin() ? true : (resource == null ? true : ('enabled' in existing() ? existing().enabled == true : false)))
+        : false;"
     )
   );
 
