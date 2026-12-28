@@ -840,7 +840,7 @@ test('07. Paired [LIMITS/TRACKING]: 5 items x 8 customizations pass; 6 items / 9
   );
   assert.ok(
     rules.includes(
-      "match /orders/{orderId} {\n      allow get: if isValidId(orderId) && isSignedIn() && (\n        isAdmin() || ('customerUid' in existing() && existing().customerUid == request.auth.uid)"
+      "match /orders/{orderId} {\n      allow get: if isValidId(orderId) && isSignedIn() && (\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
     )
   );
   assert.ok(
