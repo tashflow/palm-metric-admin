@@ -222,7 +222,7 @@ test('04. B-01 [STATIC]: Candidate rules harden verifiedPricing, verifiedItems, 
   assert.ok(viItemBlock.includes('item.keys().hasOnly(allowedKeys)'));
   assert.ok(viItemBlock.includes("item.itemId.matches('^[a-zA-Z0-9_-]{1,128}$')"));
   assert.ok(viItemBlock.includes('item.inStockVerified is bool'));
-  assert.ok(viItemBlock.includes('item.price >= 0'));
+  assert.ok(viItemBlock.includes('item.price is number && item.price >= 0'));
   assert.ok(viItemBlock.includes("item.quantity is int && string(item.quantity).matches('^([1-9]|[1-4][0-9]|50)$')"));
   assert.ok(viItemBlock.includes("!item.get('imageUrl', '').matches('(?is)^\\\\s*data:.*|^.{1000}.{1000}.{49}.*')"));
   const viWrapperBlock = rules.match(/function areValidVerifiedOrderItems\(items\) \{[\s\S]*?\n    \}/)?.[0] || '';
@@ -234,7 +234,7 @@ test('04. B-01 [STATIC]: Candidate rules harden verifiedPricing, verifiedItems, 
   assert.ok(trailEntryBlock.includes("entry.id.matches('^[a-zA-Z0-9_-]{1,128}$')"));
   assert.ok(trailEntryBlock.includes('entry.requestId == docRequestId'));
   const trailUpdateBlock = rules.match(/function areValidAuditTrailUpdate\(data, prev, docRequestId\) \{[\s\S]*?\n    \}/)?.[0] || '';
-  assert.ok(trailUpdateBlock.includes('trail is list && sz <= 25 && added >= 0 && added <= 3'));
+  assert.ok(trailUpdateBlock.includes('trail is list && sz >= 0 && sz <= 25 && added >= 0 && added <= 3'));
   assert.ok(trailUpdateBlock.includes('isValidAuditTrailEntry(trail[sz - 1], docRequestId)'));
   assert.ok(trailEntryBlock.includes('entry.actorUid == request.auth.uid'));
 
@@ -334,10 +334,10 @@ test('06. C-01: Candidate rules enforce isValidId on customization and item IDs 
   assert.ok(reqItemBlock.includes('item.keys().hasOnly(allowedKeys)'));
   assert.ok(reqItemBlock.includes('isValidId(item.itemId)'));
   assert.ok(reqItemBlock.includes('isValidId(item.productId)'));
-  assert.ok(reqItemBlock.includes('!hasProd || item.productId == item.itemId'));
+  assert.ok(reqItemBlock.includes("!('productId' in item) || item.productId == item.itemId"));
   assert.ok(reqItemBlock.includes('item.quantity >= 1 && item.quantity <= 50'));
-  assert.ok(reqItemBlock.includes("let sp = item.get('specialInstructions', '');"));
-  assert.ok(reqItemBlock.includes('sp is string && sp.size() <= 160'));
+  assert.ok(reqItemBlock.includes("item.get('specialInstructions', '') is string"));
+  assert.ok(reqItemBlock.includes("item.get('specialInstructions', '').size() <= 160"));
 
   const reqItemsList = rules.match(/function areValidOrderRequestItems\(items\) \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(reqItemsList.includes('sz >= 1 && sz <= 5'));
