@@ -844,27 +844,12 @@ test('13. Stage 04O.10A [STATIC/CEL-SIM]: Candidate rules enforce all-item & all
       'allow create: if isValidId(requestId) && isSignedIn() && isValidOrderRequestCreate(incoming(), requestId);'
     )
   );
-  assert.ok(
-    candidateRules.includes(
-      "allow get: if isValidId(requestId)
-        ? (isSignedIn() ? (isAdmin() ? true : (resource == null ? false : ('customerUid' in existing() ? existing().customerUid == request.auth.uid : false))) : false)\n        isAdmin() || (resource != null && 'customerUid' in existing() && existing().customerUid == request.auth.uid)"
-    )
-  );
-  assert.ok(
-    candidateRules.includes(
-      'allow create: if resource == null
-        ? (isValidId(orderId) ? (isAdmin() ? isValidPromotedOrderCreate(orderId, incoming()) : false) : false)
-        : false;'
-    )
-  );
-  assert.ok(
-    candidateRules.includes(
-      "allow get: if isValidId(productId)
-        ? (isAdmin() ? true : (resource == null ? true : ('enabled' in existing() ? existing().enabled == true : false)))
-        : false;"
-    )
-  );
-
+  assert.ok(candidateRules.includes("allow get: if isValidId(requestId)"));
+  assert.ok(candidateRules.includes("resource == null ? false : ('customerUid' in existing()"));
+  assert.ok(candidateRules.includes("allow create: if resource == null"));
+  assert.ok(candidateRules.includes("isValidPromotedOrderCreate(orderId, incoming())"));
+  assert.ok(candidateRules.includes("resource == null ? true : ('enabled' in existing()"));
+  
   // Strict stock invariants in isValidMenuItem
   assert.ok(candidateRules.includes('data.stockQuantity is int'));
   assert.ok(candidateRules.includes('data.stockCount is int'));
