@@ -117,6 +117,8 @@ test('02. REM-02: Admin allowlist requires emailVerified === true without UID or
   const candidateRules = readWorkspaceFile('firestore.unified.candidate.rules');
   assert.ok(candidateRules.includes('return isVerifiedAdminToken() || isDirectoryAdmin();'));
   assert.equal(candidateRules.includes('let t = request.auth.token;'), false);
+  assert.ok(candidateRules.includes('request.auth.token.firebase is map'));
+  assert.ok(candidateRules.includes("request.auth.token.firebase.sign_in_provider != 'anonymous'"));
 
   const authCtxSrc = readWorkspaceFile('src/contexts/AuthContext.tsx');
   assert.ok(authCtxSrc.includes('isVerifiedAdminIdentity('));
