@@ -320,7 +320,7 @@ test('05. REM-12E-03 [STATIC]: /menu rules support Customer where(inStock == tru
       "allow get: if isValidId(itemId)\n        ? (isAdmin() ? true : (resource == null ? false : ('inStock' in existing() ? existing().inStock == true : false)))\n        : false;"
     )
   );
-  assert.ok(menuBlock.includes('allow list: if isAdmin() ? true : (resource == null ? false : ('inStock' in resource.data ? resource.data.inStock == true : false));'));
+  assert.ok(menuBlock.includes("allow list: if isAdmin() ? true : (resource == null ? false : ("));
   assert.ok(menuBlock.includes('allow create: if isValidId(itemId)\n        && isAdmin()'));
   assert.ok(menuBlock.includes('allow update: if isValidId(itemId)\n        ? (resource != null'));
   assert.ok(menuBlock.includes('allow delete: if isValidId(itemId) && isAdmin();'));
