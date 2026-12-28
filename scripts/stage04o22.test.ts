@@ -509,7 +509,7 @@ test('06. Stage 04O.22 candidate Rules keep expression optimizations, security b
 
   // Mandatory Customer restrictions preserved
   const ordersMatch = rules.match(/match \/orders\/\{orderId\} \{[\s\S]*?match \/auditLogs\/\{logId\}/)?.[0] || '';
-  assert.ok(ordersMatch.includes('allow create: if isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate'));
+  assert.ok(ordersMatch.includes('allow create: if resource == null && isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate'));
   assert.ok(ordersMatch.includes('allow delete: if false;'));
 
   const orderNumbersMatch = rules.match(/match \/orderNumbers\/\{orderNumber\} \{[\s\S]*?\n    \}/)?.[0] || '';
