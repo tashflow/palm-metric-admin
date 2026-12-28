@@ -167,8 +167,8 @@ test('01. Stage 04O.16A: Limits aligned to 5 items, 8 customizations, 1..50 qty,
   assert.ok(reqItemsFn.includes("'selectedCustomizations'"));
   assert.ok(reqItemsFn.includes("'selectedByGroup'"));
   assert.ok(reqItemsFn.includes("'specialInstructions'"));
-  assert.ok(reqItemFn.includes("let sp = item.get('specialInstructions', '');"));
-  assert.ok(reqItemFn.includes('sp is string && sp.size() <= 160'));
+  assert.ok(reqItemFn.includes("item.get('specialInstructions', '') is string"));
+  assert.ok(reqItemFn.includes("item.get('specialInstructions', '').size() <= 160"));
 
   const reqCreateFn =
     rules.match(/function isValidOrderRequestCreate\(data, docRequestId\) \{[\s\S]*?\n    \}/)?.[0] || '';
