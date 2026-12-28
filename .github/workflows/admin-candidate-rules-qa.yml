@@ -45,7 +45,7 @@ jobs:
           cache: npm
 
       - name: Install locked Admin app dependencies
-        run: npm ci --no-audit --no-fund
+        run: npm ci --legacy-peer-deps --no-audit --no-fund
 
       - name: Verify isolated emulator target and record candidate baseline
         shell: bash
