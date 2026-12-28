@@ -800,7 +800,7 @@ test('17. Stage 04O.5 [STATIC/RUNTIME]: Non-admin access denied on admin collect
   const rules = readCandidateRules();
   assert.ok(rules.includes('match /admins/{adminUid}'));
   assert.ok(rules.includes('allow create, update, delete: if false;'));
-  assert.ok(rules.includes('allow create: if isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate(orderId, incoming());'));
+  assert.ok(rules.includes('allow create: if resource == null && isValidId(orderId) && isAdmin() && isValidPromotedOrderCreate(orderId, incoming());'));
   assert.ok(rules.includes('allow update: if isValidId(requestId) && resource != null && isAdmin() && isValidOrderRequestAdminUpdate(requestId, incoming(), existing());'));
   assert.ok(rules.includes('allow create: if isValidId(categoryId) && isAdmin()'));
   assert.ok(rules.includes('allow get: if isValidId(productId) && (isAdmin() || resource == null || (\'enabled\' in existing() && existing().enabled == true));'));
