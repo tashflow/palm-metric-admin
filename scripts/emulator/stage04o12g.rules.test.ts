@@ -1359,6 +1359,181 @@ test('D10: Customer OrderRequest create item & selectedCustomizations expression
   );
 });
 
+
+test('D11: Five-item, eight-customization Admin verified update isolated from promotion writes', async () => {
+  const custUid = 'anon_d11_stress_cust';
+  const dbCust = anonCustomerDb(custUid);
+  const dbAdmin = directoryAdminDb();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(asDb(ctx.firestore()), 'admins', DIRECTORY_ADMIN_UID), {
+      email: 'directory.admin@qa.example.com',
+      displayName: 'Directory Admin',
+      enabled: true,
+      isAdmin: true,
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  const customizations = Array.from({ length: 8 }, (_, idx) => ({
+    groupId: `d11_grp_${idx}`,
+    groupName: `Group ${idx}`,
+    optionId: `d11_opt_${idx}`,
+    optionName: `Option ${idx}`,
+    additionalPrice: 1,
+  }));
+  const requestItems = Array.from({ length: 5 }, (_, idx) => ({
+    itemId: `d11_item_${idx}`,
+    name: `Menu Item ${idx}`,
+    quantity: idx === 0 ? 50 : 1,
+    specialInstructions: idx === 0 ? 'x'.repeat(160) : '',
+    selectedCustomizations: customizations,
+  }));
+  const verifiedItems = requestItems.map((item) => ({
+    itemId: item.itemId,
+    name: item.name,
+    price: 20,
+    basePrice: 12,
+    customizationTotal: 8,
+    lineTotal: 20 * item.quantity,
+    quantity: item.quantity,
+    inStockVerified: true,
+    ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
+    selectedCustomizations: customizations,
+  }));
+  const reqId = 'req_d11_five_by_eight';
+  await assertSucceeds(setDoc(
+    doc(dbCust, 'orderRequests', reqId),
+    baseOrderRequestPayload(reqId, custUid, {
+      notes: 'n'.repeat(220),
+      items: requestItems,
+    })
+  ));
+
+  await assertSucceeds(updateDoc(doc(dbAdmin, 'orderRequests', reqId), {
+    status: 'verified',
+    reviewStatus: 'verified',
+    verifiedTotalSar: 1080,
+    verifiedPricing: {
+      ...baseVerifiedPricing(),
+      subtotalHalalas: 108000,
+      totalHalalas: 108000,
+      subtotalSar: 1080,
+      totalSar: 1080,
+      totalBillSar: 1080,
+      clientSubmittedTotalSar: 1080,
+    },
+    verifiedItems,
+    verifiedBy: DIRECTORY_ADMIN_UID,
+    verifiedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+  observedEmulatorFindings.d11FiveByEightStandaloneVerifiedUpdate = 'PASSED';
+});
+
+test('D12: Five-item promotion batch with zero selectedCustomizations isolates nested-list comparison cost', async () => {
+  const custUid = 'anon_d12_zero_custom_cust';
+  const dbCust = anonCustomerDb(custUid);
+  const dbAdmin = directoryAdminDb();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(asDb(ctx.firestore()), 'admins', DIRECTORY_ADMIN_UID), {
+      email: 'directory.admin@qa.example.com',
+      displayName: 'Directory Admin',
+      enabled: true,
+      isAdmin: true,
+      createdAt: serverTimestamp(),
+    });
+  });
+
+  const requestItems = Array.from({ length: 5 }, (_, idx) => ({
+    itemId: `d12_item_${idx}`,
+    name: `Menu Item ${idx}`,
+    quantity: idx === 0 ? 50 : 1,
+    specialInstructions: idx === 0 ? 'x'.repeat(160) : '',
+    selectedCustomizations: [],
+  }));
+  const verifiedItems = requestItems.map((item) => ({
+    itemId: item.itemId,
+    name: item.name,
+    price: 20,
+    basePrice: 12,
+    customizationTotal: 0,
+    lineTotal: 20 * item.quantity,
+    quantity: item.quantity,
+    inStockVerified: true,
+    ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
+    selectedCustomizations: [],
+  }));
+  const reqId = 'req_d12_five_by_zero';
+  const ordId = `ord_${reqId}`;
+  const orderNumber = 'PM-900012';
+  await assertSucceeds(setDoc(
+    doc(dbCust, 'orderRequests', reqId),
+    baseOrderRequestPayload(reqId, custUid, {
+      notes: 'n'.repeat(220),
+      items: requestItems,
+    })
+  ));
+
+  const promotion = writeBatch(dbAdmin);
+  promotion.update(doc(dbAdmin, 'orderRequests', reqId), {
+    status: 'order_created',
+    reviewStatus: 'approved',
+    reviewedBy: DIRECTORY_ADMIN_UID,
+    reviewedAt: serverTimestamp(),
+    verifiedTotalSar: 1080,
+    verifiedPricing: {
+      ...baseVerifiedPricing(),
+      subtotalHalalas: 108000,
+      totalHalalas: 108000,
+      subtotalSar: 1080,
+      totalSar: 1080,
+      totalBillSar: 1080,
+      clientSubmittedTotalSar: 1080,
+    },
+    verifiedItems,
+    verifiedBy: DIRECTORY_ADMIN_UID,
+    verifiedAt: serverTimestamp(),
+    approvedOrderId: ordId,
+    approvedOrderNumber: orderNumber,
+    approvedBy: DIRECTORY_ADMIN_UID,
+    approvedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  promotion.set(doc(dbAdmin, 'orders', ordId), {
+    orderNumber,
+    customerUid: custUid,
+    customerName: 'Layla QA',
+    customerContact: '0501234567',
+    notes: 'n'.repeat(220),
+    items: verifiedItems.map((item) => ({
+      itemId: item.itemId,
+      name: item.name,
+      price: item.price,
+      basePrice: item.basePrice,
+      customizationTotal: item.customizationTotal,
+      quantity: item.quantity,
+      ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
+      selectedCustomizations: item.selectedCustomizations,
+    })),
+    totalBill: 1080,
+    status: 'Pending',
+    sourceRequestId: reqId,
+    approvedBy: DIRECTORY_ADMIN_UID,
+    approvedAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  promotion.set(doc(dbAdmin, 'orderNumbers', orderNumber), {
+    orderNumber,
+    orderId: ordId,
+    requestId: reqId,
+    customerUid: custUid,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(promotion.commit());
+  observedEmulatorFindings.d12FiveItemZeroCustomizationPromotion = 'PASSED';
+});
+
 test('E: Rules limits stress check — 5-item OrderRequest with 8 selectedCustomizations + promotion batch + 6-item/nested-key/161-221-note rejections', async () => {
   const custUid = 'anon_stress_cust';
   const dbCust = anonCustomerDb(custUid);
