@@ -841,7 +841,7 @@ test('13. Stage 04O.10A [STATIC/CEL-SIM]: Candidate rules enforce all-item & all
   );
   assert.ok(
     candidateRules.includes(
-      'allow create: if isValidId(requestId) && isSignedIn() && isValidOrderRequestCreate(incoming(), requestId);'
+      'allow create: if resource == null && isValidId(requestId) && isSignedIn() && isValidOrderRequestCreate(incoming(), requestId);'
     )
   );
   assert.ok(candidateRules.includes("allow get: if isValidId(requestId)"));
