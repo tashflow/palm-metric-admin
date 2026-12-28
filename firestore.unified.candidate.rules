@@ -578,8 +578,10 @@ service cloud.firestore {
         && areValidOrderLineItems(data.items, reqAfterData.verifiedItems);
     }
 
-    function isPostPromotionOrderNumValid(numAfterData, orderId, sourceReqId) {
-      return numAfterData.orderId == orderId && numAfterData.requestId == sourceReqId;
+    function isPostPromotionOrderNumValid(numAfterData, orderId, sourceReqId, customerUid) {
+      return numAfterData.orderId == orderId
+        && numAfterData.requestId == sourceReqId
+        && numAfterData.customerUid == customerUid;
     }
 
     function isValidPromotedOrderCreate(orderId, data) {
@@ -607,7 +609,7 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/orderNumbers/$(data.orderNumber))
         && isPrePromotionRequestValid(get(/databases/$(database)/documents/orderRequests/$(data.sourceRequestId)).data, data.customerUid)
         && isPostPromotionRequestValid(getAfter(/databases/$(database)/documents/orderRequests/$(data.sourceRequestId)).data, orderId, data)
-        && isPostPromotionOrderNumValid(getAfter(/databases/$(database)/documents/orderNumbers/$(data.orderNumber)).data, orderId, data.sourceRequestId);
+        && isPostPromotionOrderNumValid(getAfter(/databases/$(database)/documents/orderNumbers/$(data.orderNumber)).data, orderId, data.sourceRequestId, data.customerUid);
     }
 
     function isValidClaimedOrderDoc(ordData, requestId, orderNumber) {
@@ -621,14 +623,9 @@ service cloud.firestore {
         && data.orderNumber == orderNum && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 32
         && isValidId(data.orderId)
         && isValidId(data.requestId)
+        && data.orderId == 'ord_' + data.requestId
         && data.customerUid is string
-        && data.createdAt == request.time
-        && existsAfter(/databases/$(database)/documents/orders/$(data.orderId))
-        && isValidClaimedOrderDoc(
-          getAfter(/databases/$(database)/documents/orders/$(data.orderId)).data,
-          data.requestId,
-          orderNum
-        );
+        && data.createdAt == request.time;
     }
 
     function isAllowedOrderStatusTransition(prevStatus, nextStatus) {
