@@ -1568,7 +1568,7 @@ test('D13: One-item promotion batch with zero selectedCustomizations isolates ne
     ...(item.specialInstructions ? { specialInstructions: item.specialInstructions } : {}),
     selectedCustomizations: [],
   }));
-  const reqId = 'req_d13_five_by_zero';
+  const reqId = 'req_d13_one_by_zero';
   const ordId = `ord_${reqId}`;
   const orderNumber = 'PM-900013';
   await assertSucceeds(setDoc(
