@@ -90,20 +90,9 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      let t = request.auth.token;
-      return request.auth != null
-        && t.get('email_verified', false) == true
-        && t.get('firebase', {}).get('sign_in_provider', '') != 'anonymous'
-        && (
-          request.auth.uid in ['jPgFPc8KbsXaPrdkyrbCQSFDMOP2', '39H76y4E55g5yX2uY0lE5bQ3a393']
-          || t.get('email', '').lower() in [
-            'tashflow26@gmail.com',
-            'palmmetric1@gmail.com',
-            'palmmatric1@gmail.com',
-            'tashfilartwork@gmail.com'
-          ]
-          || isDirectoryAdminDoc(get(/databases/$(database)/documents/admins/$(request.auth.uid)).data)
-        );
+      // Both helpers check request.auth before accessing token claims.
+      // Directory-admin lookup is guarded by exists() to avoid null .data evaluation.
+      return isVerifiedAdminToken() || isDirectoryAdmin();
     }
 
     // ============================================================================
