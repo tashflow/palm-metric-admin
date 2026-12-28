@@ -189,9 +189,8 @@ test('05. REM-08: Candidate rules enforce hasOnly, nested schemas, item names/im
   // hasOnly coverage on admin update, promoted order create, claim, audit log, admin user, media asset/chunk
   assert.ok(rules.includes('function isValidOrderRequestAdminUpdate(requestId, data, prev)'));
   assert.ok(rules.includes('function isValidOrderRequestAdminUpdateAfterTransition(requestId, data, prev)'));
-  assert.ok(rules.includes('data.keys().hasOnly(['));
-  assert.ok(rules.includes('data.keys().hasAll(prev.keys())'));
-  assert.ok(rules.includes("data.get('items', null) == prev.get('items', null)"));
+  assert.ok(rules.includes('let changed = data.diff(prev).affectedKeys();'));
+  assert.ok(rules.includes('changed.hasOnly(['));
   assert.ok(rules.includes('function isValidPromotedOrderCreate(orderId, data)'));
   assert.ok(rules.includes("'subtotal', 'discountTotal', 'taxTotal', 'totalBill'"));
   assert.ok(rules.includes("function isValidOrderNumberClaim(data, orderNum)"));
