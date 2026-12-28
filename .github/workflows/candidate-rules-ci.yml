@@ -10,6 +10,7 @@ on:
       - "scripts/emulator/**"
       - "src/lib/orderRequests.ts"
       - "package.json"
+      - "tsconfig.json"
       - "package-lock.json"
       - ".github/workflows/candidate-rules-ci.yml"
   workflow_dispatch:
