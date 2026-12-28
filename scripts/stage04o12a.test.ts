@@ -114,6 +114,10 @@ test('02. REM-02: Admin allowlist requires emailVerified === true without UID or
   assert.equal(validAdmin.denialReason, null);
 
   // AuthContext delegates to isVerifiedAdminIdentity and checks active flags on /admins/{uid}
+  const candidateRules = readWorkspaceFile('firestore.unified.candidate.rules');
+  assert.ok(candidateRules.includes('return isVerifiedAdminToken() || isDirectoryAdmin();'));
+  assert.equal(candidateRules.includes('let t = request.auth.token;'), false);
+
   const authCtxSrc = readWorkspaceFile('src/contexts/AuthContext.tsx');
   assert.ok(authCtxSrc.includes('isVerifiedAdminIdentity('));
   assert.ok(authCtxSrc.includes('adminData.enabled === true'));
