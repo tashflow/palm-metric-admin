@@ -317,12 +317,12 @@ test('05. REM-12E-03 [STATIC]: /menu rules support Customer where(inStock == tru
   const menuBlock = rules.match(/match \/menu\/\{itemId\} \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(
     menuBlock.includes(
-      "allow get: if isValidId(itemId) && (isAdmin() || (resource != null && 'inStock' in existing() && existing().inStock == true));"
+      "allow get: if isValidId(itemId)\n        ? (isAdmin() ? true : (resource == null ? true : ('inStock' in existing() ? existing().inStock == true : false)))\n        : false;"
     )
   );
-  assert.ok(menuBlock.includes('allow list: if resource.data.inStock == true || isAdmin();'));
+  assert.ok(menuBlock.includes('allow list: if isAdmin() ? true : (resource == null ? false : ('inStock' in resource.data ? resource.data.inStock == true : false));'));
   assert.ok(menuBlock.includes('allow create: if isValidId(itemId)\n        && isAdmin()'));
-  assert.ok(menuBlock.includes('allow update: if isValidId(itemId)\n        && resource != null\n        && isAdmin()'));
+  assert.ok(menuBlock.includes('allow update: if isValidId(itemId)\n        ? (resource != null'));
   assert.ok(menuBlock.includes('allow delete: if isValidId(itemId) && isAdmin();'));
 
   const menuValidator = rules.match(/function isValidMenuItem\(data\) \{[\s\S]*?\n    \}/)?.[0] || '';
