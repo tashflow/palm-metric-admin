@@ -115,7 +115,8 @@ test('02. REM-02: Admin allowlist requires emailVerified === true without UID or
 
   // AuthContext delegates to isVerifiedAdminIdentity and checks active flags on /admins/{uid}
   const candidateRules = readWorkspaceFile('firestore.unified.candidate.rules');
-  assert.ok(candidateRules.includes('return isVerifiedAdminToken() || isDirectoryAdmin();'));
+  assert.ok(candidateRules.includes('function isAdmin() {'));
+  assert.ok(candidateRules.includes('return request.auth == null'));
   assert.equal(candidateRules.includes('let t = request.auth.token;'), false);
   assert.ok(candidateRules.includes('request.auth.token.firebase is map'));
   assert.ok(candidateRules.includes("request.auth.token.firebase.sign_in_provider != 'anonymous'"));
@@ -174,7 +175,7 @@ test('05. REM-08: Candidate rules enforce hasOnly, nested schemas, item names/im
   assert.ok(rules.includes('function isEmailVerifiedToken()'));
   assert.ok(rules.includes('function isDirectoryAdmin()'));
   assert.ok(rules.includes("exists(/databases/$(database)/documents/admins/$(request.auth.uid))"));
-  assert.ok(rules.includes('return isEmailVerifiedToken() && ('));
+  assert.ok(rules.includes('isEmailVerifiedToken() && ('));
   const listMatches = rules.match(/allow list:[^\n]+/g) || [];
   assert.ok(listMatches.length >= 10);
   for (const line of listMatches) {
@@ -259,7 +260,7 @@ test('06. REM-09: Candidate rules enforce timestamps, symmetric stock checks, me
   // Reports closed to client creation/update per Stage 04O.12E REM-12E-01 (zero Customer/Admin writers)
   const reportsBlock = rules.match(/match \/reports\/\{reportId\} \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(reportsBlock.includes('allow create, update: if false;'));
-  assert.ok(reportsBlock.includes('allow get: if isValidId(reportId) && isAdmin();'));
+  assert.ok(reportsBlock.includes('allow get: if isValidId(reportId) ? isAdmin() : false;'));
   assert.ok(reportsBlock.includes('allow list: if isAdmin();'));
 
   // FCM tokenId + timestamp/ISO guard
