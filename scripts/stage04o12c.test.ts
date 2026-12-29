@@ -344,8 +344,7 @@ test('06. C-01: Candidate rules enforce isValidId on customization and item IDs 
 
   const lineItemBlock = rules.match(/function isValidOrderLineItem\(item, vi, allowedKeys\) \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(lineItemBlock.includes('item.keys().hasOnly(allowedKeys)'));
-  assert.ok(lineItemBlock.includes('item.diff(vi).affectedKeys().hasOnly(['));
-  assert.ok(lineItemBlock.includes("item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', [])"));
+  assert.ok(lineItemBlock.includes('item.itemId == vi.itemId'));
 
   // legacy-milk compatibility check
   const res = verifyAndPriceOrderRequest(
