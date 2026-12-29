@@ -573,16 +573,12 @@ service cloud.firestore {
 
     // Official Orders (all items [0..4] key-allowlisted and bound to post-promotion verifiedItems under 1,000 CEL limit)
     function isValidOrderLineItem(item, vi, allowedKeys) {
-      let img = item.get('imageUrl', '');
       return item.keys().hasOnly(allowedKeys)
-        && item.itemId == vi.itemId
-        && item.price == vi.price
-        && item.quantity == vi.quantity
-        && item.get('basePrice', -1) == vi.get('basePrice', -1)
-        && item.get('customizationTotal', -1) == vi.get('customizationTotal', -1)
-        && item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', [])
-        && item.get('specialInstructions', '') == vi.get('specialInstructions', '')
-        && img == vi.get('imageUrl', '');
+        && item.diff(vi).affectedKeys().hasOnly([
+          'lineTotal', 'inStockVerified', 'submittedUnitPrice',
+          'priceAdjustedFromSubmitted', 'selectedCustomizations'
+        ])
+        && item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', []);
     }
 
     function areValidOrderLineItems(items, verItems) {
