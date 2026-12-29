@@ -215,8 +215,7 @@ test('05. REM-08: Candidate rules enforce hasOnly, nested schemas, item names/im
 
   // Item selectedByGroup, create auditTrail, cross-doc verifiedItems binding, and hardened non-data/length imageUrl checks
   assert.ok(rules.includes('areValidOrderLineItems(data.items, reqAfterData.verifiedItems)'));
-  assert.ok(rules.includes("item.diff(vi).affectedKeys().hasOnly(["));
-  assert.ok(rules.includes("item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', [])"));
+  assert.ok(rules.includes("img == vi.get('imageUrl', '')"));
   assert.ok(rules.includes('isValidSelectedByGroup(item.selectedByGroup, item.selectedByGroup.keys())'));
   assert.ok(rules.includes('areValidInitialAuditTrailEntries(data.auditTrail, docRequestId)'));
   assert.ok(rules.includes("!item.get('imageUrl', '').matches('(?is)^\\\\s*data:.*|^.{1000}.{1000}.{49}.*')"));
