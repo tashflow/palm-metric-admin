@@ -547,12 +547,7 @@ service cloud.firestore {
             && data.verifiedTotalSar == data.verifiedPricing.totalSar
             && 'verifiedBy' in data && 'verifiedAt' in data
             && !('rejectedBy' in data)
-            && isPromotedOrderDocValid(
-              getAfter(/databases/$(database)/documents/orders/$(data.approvedOrderId)).data,
-              requestId,
-              data.approvedOrderNumber,
-              data.verifiedPricing.totalSar
-            )
+            && existsAfter(/databases/$(database)/documents/orders/$(data.approvedOrderId))
           )
         );
     }
