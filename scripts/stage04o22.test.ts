@@ -519,7 +519,8 @@ test('06. Stage 04O.22 candidate Rules keep expression optimizations, security b
 
   const menuMatch = rules.match(/match \/menu\/\{itemId\} \{[\s\S]*?\n    \}/)?.[0] || '';
   assert.ok(menuMatch.includes('allow create: if isValidId(itemId)\n        && isAdmin()'));
-  assert.ok(menuMatch.includes('allow update: if isValidId(itemId)\n        ? (resource != null'));
+  assert.ok(menuMatch.includes('allow update: if isValidId(itemId)\n        && resource != null\n        && isAdmin()'));
+  assert.ok(menuMatch.includes('isValidMenuStockUpdate(incoming(), existing())'));
   assert.ok(menuMatch.includes('allow delete: if isValidId(itemId) && isAdmin();'));
 
   // Production files untouched / no firebase.json
