@@ -156,23 +156,20 @@ service cloud.firestore {
           'inStock', 'isAvailable', 'available', 'outOfStock',
           'stockStatus', 'stockQuantity', 'stockCount', 'updatedAt'
         ])
-        && data.createdAt == prev.createdAt
         && data.updatedAt == request.time
         && (
           (
             changed.hasOnly(['stockQuantity', 'stockCount', 'updatedAt'])
-            && 'stockQuantity' in data
-            && 'stockCount' in data
             && data.inStock is bool
             && data.stockQuantity is int
-            && data.stockQuantity >= 0 && data.stockQuantity <= 100000
             && data.stockCount is int
-            && data.stockCount >= 0 && data.stockCount <= 100000
             && data.stockQuantity == data.stockCount
-            && (data.stockQuantity > 0 || data.inStock == false)
+            && data.stockCount >= 0 && data.stockCount <= 100000
+            && (data.stockCount > 0 || data.inStock == false)
           )
           || (
-            data.inStock is bool
+            data.createdAt == prev.createdAt
+            && data.inStock is bool
             && (!('isAvailable' in data) || (data.isAvailable is bool && data.isAvailable == data.inStock))
             && (!('available' in data) || (data.available is bool && data.available == data.inStock))
             && (!('outOfStock' in data) || (data.outOfStock is bool && data.outOfStock != data.inStock))
@@ -610,6 +607,9 @@ service cloud.firestore {
     function isPostPromotionRequestValid(reqAfterData, orderId, data) {
       return reqAfterData.status == 'order_created'
         && reqAfterData.approvedOrderId == orderId
+        && reqAfterData.approvedBy == request.auth.uid
+        && reqAfterData.approvedAt == request.time
+        && reqAfterData.customerUid == data.customerUid
         && data.orderNumber == reqAfterData.approvedOrderNumber
         && data.totalBill == reqAfterData.verifiedPricing.totalSar
         && areValidOrderLineItems(data.items, reqAfterData.verifiedItems);
@@ -641,10 +641,6 @@ service cloud.firestore {
         && data.approvedAt == request.time
         && data.createdAt == request.time
         && data.updatedAt == request.time
-        && exists(/databases/$(database)/documents/orderRequests/$(data.sourceRequestId))
-        && existsAfter(/databases/$(database)/documents/orderRequests/$(data.sourceRequestId))
-        && existsAfter(/databases/$(database)/documents/orderNumbers/$(data.orderNumber))
-        && isPrePromotionRequestValid(get(/databases/$(database)/documents/orderRequests/$(data.sourceRequestId)).data, data.customerUid)
         && isPostPromotionRequestValid(getAfter(/databases/$(database)/documents/orderRequests/$(data.sourceRequestId)).data, orderId, data)
         && isPostPromotionOrderNumValid(getAfter(/databases/$(database)/documents/orderNumbers/$(data.orderNumber)).data, orderId, data.sourceRequestId, data.customerUid);
     }
