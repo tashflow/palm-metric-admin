@@ -1988,13 +1988,10 @@ test('E5 (Stage 04O.22): Max-size stress promotion with /menu stock deduction + 
     )
   );
 
-  // Admin promotes max-size request + writes /orders + /orderNumbers + 5 /menu stock updates in one batch
-  const promoBatch = writeBatch(dbAdmin);
-  promoBatch.update(doc(dbAdmin, 'orderRequests', reqId), {
-    status: 'order_created',
-    reviewStatus: 'approved',
-    reviewedBy: ALLOWLIST_ADMIN_UID,
-    reviewedAt: serverTimestamp(),
+  // Match the production workflow: verify the max-size request before the atomic promotion batch.
+  await assertSucceeds(updateDoc(doc(dbAdmin, 'orderRequests', reqId), {
+    status: 'verified',
+    reviewStatus: 'verified',
     verifiedTotalSar: 1080,
     verifiedPricing: {
       ...baseVerifiedPricing(),
@@ -2008,6 +2005,16 @@ test('E5 (Stage 04O.22): Max-size stress promotion with /menu stock deduction + 
     verifiedItems: maxVerified5,
     verifiedBy: ALLOWLIST_ADMIN_UID,
     verifiedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  }));
+
+  // Admin promotes max-size request + writes /orders + /orderNumbers + 5 /menu stock updates in one batch
+  const promoBatch = writeBatch(dbAdmin);
+  promoBatch.update(doc(dbAdmin, 'orderRequests', reqId), {
+    status: 'order_created',
+    reviewStatus: 'approved',
+    reviewedBy: ALLOWLIST_ADMIN_UID,
+    reviewedAt: serverTimestamp(),
     approvedOrderId: ordId,
     approvedOrderNumber: orderNumber,
     approvedBy: ALLOWLIST_ADMIN_UID,
