@@ -322,7 +322,8 @@ test('05. REM-12E-03 [STATIC]: /menu rules support Customer where(inStock == tru
   );
   assert.ok(menuBlock.includes("allow list: if isAdmin() ? true : (resource == null ? false : ("));
   assert.ok(menuBlock.includes('allow create: if isValidId(itemId)\n        && isAdmin()'));
-  assert.ok(menuBlock.includes('allow update: if isValidId(itemId)\n        ? (resource != null'));
+  assert.ok(menuBlock.includes('allow update: if isValidId(itemId)\n        && resource != null\n        && isAdmin()'));
+  assert.ok(menuBlock.includes('isValidMenuStockUpdate(incoming(), existing())'));
   assert.ok(menuBlock.includes('allow delete: if isValidId(itemId) && isAdmin();'));
 
   const menuValidator = rules.match(/function isValidMenuItem\(data\) \{[\s\S]*?\n    \}/)?.[0] || '';
