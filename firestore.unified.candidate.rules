@@ -573,12 +573,16 @@ service cloud.firestore {
 
     // Official Orders (all items [0..4] key-allowlisted and bound to post-promotion verifiedItems under 1,000 CEL limit)
     function isValidOrderLineItem(item, vi, allowedKeys) {
+      let img = item.get('imageUrl', '');
       return item.keys().hasOnly(allowedKeys)
-        && item.diff(vi).affectedKeys().hasOnly([
-          'lineTotal', 'inStockVerified', 'submittedUnitPrice',
-          'priceAdjustedFromSubmitted', 'selectedCustomizations'
-        ])
-        && item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', []);
+        && item.itemId == vi.itemId
+        && item.price == vi.price
+        && item.quantity == vi.quantity
+        && item.get('basePrice', -1) == vi.get('basePrice', -1)
+        && item.get('customizationTotal', -1) == vi.get('customizationTotal', -1)
+        && item.get('selectedCustomizations', []) == vi.get('selectedCustomizations', [])
+        && item.get('specialInstructions', '') == vi.get('specialInstructions', '')
+        && img == vi.get('imageUrl', '');
     }
 
     function areValidOrderLineItems(items, verItems) {
@@ -858,23 +862,21 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(itemId)
-        ? (resource != null
-            ? (isAdmin()
-                ? (incoming().diff(existing()).affectedKeys().hasOnly([
-                    'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount', 'updatedAt'
-                  ])
-                    ? isValidMenuStockUpdate(incoming(), existing())
-                    : (isValidMenuItem(incoming())
-                        && incoming().createdAt == existing().createdAt
-                        && incoming().updatedAt == request.time
-                        && incoming().diff(existing()).affectedKeys().hasOnly([
-                          'name', 'nameAr', 'category', 'price', 'description', 'descriptionAr',
-                          'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount',
-                          'imageUrl', 'storagePath', 'allowMilkOption', 'coconutMilkPrice', 'allowTemperature', 'updatedAt'
-                        ])))
-                : false)
-            : false)
-        : false;
+        && resource != null
+        && isAdmin()
+        && (
+          isValidMenuStockUpdate(incoming(), existing())
+          || (
+            isValidMenuItem(incoming())
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'nameAr', 'category', 'price', 'description', 'descriptionAr',
+              'inStock', 'isAvailable', 'available', 'outOfStock', 'stockStatus', 'stockQuantity', 'stockCount',
+              'imageUrl', 'storagePath', 'allowMilkOption', 'coconutMilkPrice', 'allowTemperature', 'updatedAt'
+            ])
+          )
+        );
       allow delete: if isValidId(itemId) && isAdmin();
     }
 
